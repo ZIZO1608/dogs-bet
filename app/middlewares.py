@@ -7,13 +7,14 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import settings
 from app.gate import is_joined
-from app.i18n import t
+from app.i18n import menu_texts, t
 from app.models import User
 
 Handler = Callable[[TelegramObject, dict[str, Any]], Awaitable[Any]]
 
 # Updates allowed before the user has picked a language, accepted terms and joined channels.
 _OPEN_CALLBACK_PREFIXES = ("lang:", "gate:")
+_MENU_TEXTS = menu_texts()
 
 
 def support_link() -> str:
@@ -61,6 +62,11 @@ class UserMiddleware(BaseMiddleware):
             elif isinstance(event, Message):
                 await event.answer(text)
             return None
+
+        # Pressing a main-menu button always abandons a half-finished step (username, gift code,
+        # amount…), so the NEXT text the user types can't be read as the answer to an old question.
+        if isinstance(event, Message) and event.text in _MENU_TEXTS and data.get("state") is not None:
+            await data["state"].clear()
 
         if is_admin or self._is_open(event):
             return await handler(event, data)

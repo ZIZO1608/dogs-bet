@@ -1,4 +1,4 @@
-"""End-to-end run of the real handlers against a fake Telegram API (no network)."""
+"""End-to-end run of the real handlers (current menus) against a fake Telegram API (no network)."""
 
 import itertools
 from datetime import datetime, timezone
@@ -13,18 +13,21 @@ from aiogram.methods import (
     EditMessageReplyMarkup,
     EditMessageText,
     GetChatMember,
+    GetMe,
     SendMessage,
     SendPhoto,
     SetMyCommands,
     TelegramMethod,
 )
 from aiogram.types import CallbackQuery, Chat, ChatMemberLeft, ChatMemberMember, Message, MessageId, PhotoSize, Update, User
-from sqlalchemy import update as sa_update
+from sqlalchemy import select
 
 from app.__main__ import build_dispatcher
 from app.db import create_tables, make_engine, make_sessionmaker
-from app.handlers import account, admin, fallback, shop, start, topup
-from app.models import PaymentMethod
+from app.handlers import account, admin, fallback, menu, start, topup, withdraw
+from app.i18n import t
+from app.models import GiftCode, PaymentMethod, PlatformAccount
+from app.models import User as DbUser
 from app.seed import seed_if_empty
 from app.services.wallet import get_balance
 
@@ -58,6 +61,8 @@ class FakeTelegram(BaseSession):
         if isinstance(method, GetChatMember):
             user = User(id=method.user_id, is_bot=False, first_name="x")
             return ChatMemberMember(user=user) if self.member else ChatMemberLeft(user=user)
+        if isinstance(method, GetMe):
+            return User(id=42, is_bot=True, first_name="Dogs", username="dogs_test_bot")
         if isinstance(method, CopyMessage):
             return MessageId(message_id=next(_ids))
         if isinstance(method, (EditMessageText, EditMessageCaption, EditMessageReplyMarkup, AnswerCallbackQuery, SetMyCommands)):
@@ -119,7 +124,7 @@ async def env(tmp_path):
     fake = FakeTelegram()
     bot = Bot("42:TEST", session=fake)
     # Routers are module singletons; detach them so each test can build a fresh dispatcher.
-    for module in (account, admin, fallback, shop, start, topup):
+    for module in (account, admin, fallback, menu, start, topup, withdraw):
         module.router._parent_router = None
     dp = build_dispatcher(sm)
 
@@ -137,51 +142,56 @@ def find(buttons, needle: str) -> str:
     raise AssertionError(f"button {needle!r} not in {buttons}")
 
 
-async def test_full_store_flow(env):
+def M(key: str) -> str:
+    """English main-menu button text."""
+    return t("en", key)
+
+
+async def _onboard(feed, fake, uid=USER_ID):
+    await feed(msg(uid, "/start"))
+    await feed(cb(uid, "lang:en"))
+    await feed(cb(uid, "gate:accept"))
+    assert "Bot balance" in fake.last_text(uid)
+
+
+async def _admin_enable_shamcash(feed, fake):
+    await feed(msg(ADMIN_ID, "/admin"))
+    await feed(cb(ADMIN_ID, "adm:methods"))
+    await feed(cb(ADMIN_ID, find(fake.buttons(ADMIN_ID), "ShamCash (USD)")))
+    await feed(cb(ADMIN_ID, find(fake.buttons(ADMIN_ID), "Details EN")))
+    await feed(msg(ADMIN_ID, "Send to ShamCash account 0999 000 000 (Dogs Bet)"))
+    await feed(cb(ADMIN_ID, find(fake.buttons(ADMIN_ID), "Show")))
+
+
+async def _balance(sm, uid=USER_ID):
+    async with sm() as s:
+        return await get_balance(s, uid)
+
+
+async def test_onboarding_topup_and_withdraw_flow(env):
     fake, feed, sm = env
 
     # Onboarding: language → terms → force-join
     await feed(msg(USER_ID, "/start"))
     assert "اختر لغتك" in fake.last_text(USER_ID)
     await feed(cb(USER_ID, "lang:en"))
-    assert "terms of use" in fake.last_text(USER_ID)
-    assert ("📢 @dogs_test" in str(fake.calls[-1].reply_markup))
-
+    assert "Terms of Use" in fake.last_text(USER_ID)
     fake.member = False
     await feed(cb(USER_ID, "gate:accept"))
     assert any(isinstance(c, AnswerCallbackQuery) and c.show_alert for c in fake.calls[-1:])
-    await feed(msg(USER_ID, "🎮 Game top-ups"))  # blocked: not accepted yet → gate shown again
-    assert "terms of use" in fake.last_text(USER_ID)
-
+    await feed(msg(USER_ID, M("m_topup")))  # blocked until the gate is passed
+    assert "Terms of Use" in fake.last_text(USER_ID)
     fake.member = True
     await feed(cb(USER_ID, "gate:accept"))
-    assert "Balance: <b>$0.00</b>" in fake.last_text(USER_ID)
+    assert "Bot balance: <b>$0.00</b>" in fake.last_text(USER_ID)
 
-    # Shop with empty wallet → insufficient
-    await feed(msg(USER_ID, "🎮 Game top-ups"))
-    await feed(cb(USER_ID, find(fake.buttons(USER_ID), "PUBG Mobile")))
-    await feed(cb(USER_ID, find(fake.buttons(USER_ID), "325 UC")))
-    assert "Player ID" in fake.last_text(USER_ID)
-    await feed(msg(USER_ID, "5123456789"))
-    assert "Confirm order" in fake.last_text(USER_ID)
-    await feed(cb(USER_ID, "shop:confirm"))
-    assert "Not enough balance" in fake.last_text(USER_ID)
-
-    # Payment methods start hidden until the admin fills details
-    await feed(msg(USER_ID, "💰 Top up wallet"))
+    # Payment methods start hidden
+    await feed(msg(USER_ID, M("m_topup")))
     assert "No payment methods" in fake.last_text(USER_ID)
+    await _admin_enable_shamcash(feed, fake)
 
-    # Admin: set ShamCash USD details + show it
-    await feed(msg(ADMIN_ID, "/admin"))
-    await feed(cb(ADMIN_ID, "adm:methods"))
-    sham = find(fake.buttons(ADMIN_ID), "ShamCash (USD)")
-    await feed(cb(ADMIN_ID, sham))
-    await feed(cb(ADMIN_ID, find(fake.buttons(ADMIN_ID), "Details EN")))
-    await feed(msg(ADMIN_ID, "Send to ShamCash account 0999 000 000 (Dogs Store)"))
-    await feed(cb(ADMIN_ID, find(fake.buttons(ADMIN_ID), "Show")))
-
-    # User top-up: method → amount → txn → photo
-    await feed(msg(USER_ID, "💰 Top up wallet"))
+    # Top-up: method → amount → txn → photo
+    await feed(msg(USER_ID, M("m_topup")))
     await feed(cb(USER_ID, find(fake.buttons(USER_ID), "ShamCash")))
     assert "0999 000 000" in fake.last_text(USER_ID)
     await feed(msg(USER_ID, "abc"))
@@ -193,85 +203,119 @@ async def test_full_store_flow(env):
     await feed(msg(USER_ID, photo=True))
     assert "received" in fake.last_text(USER_ID)
 
-    # Admin got the receipt with buttons; approve twice → credited once
-    admin_photo = [c for c in fake.sent_to(ADMIN_ID) if isinstance(c, SendPhoto)][-1]
+    # Admin approves twice → credited once
     approve = find(fake.buttons(ADMIN_ID), "Approve $10.00")
     await feed(cb(ADMIN_ID, approve))
     await feed(cb(ADMIN_ID, approve))
-    async with sm() as s:
-        assert await get_balance(s, USER_ID) == 1000
+    assert await _balance(sm) == 1000
     assert "approved" in fake.last_text(USER_ID)
-    assert admin_photo.photo == "PHOTO1"
 
     # Same transaction ID again is refused
-    await feed(msg(USER_ID, "💰 Top up wallet"))
+    await feed(msg(USER_ID, M("m_topup")))
     await feed(cb(USER_ID, find(fake.buttons(USER_ID), "ShamCash")))
     await feed(msg(USER_ID, "10"))
     await feed(msg(USER_ID, "tx-7788"))
     await feed(msg(USER_ID, photo=True))
     assert "already used" in fake.last_text(USER_ID)
 
-    # Buy now succeeds; menu press mid-flow cancels instead of being taken as player ID
-    await feed(msg(USER_ID, "🎮 Game top-ups"))
-    await feed(cb(USER_ID, find(fake.buttons(USER_ID), "PUBG Mobile")))
-    await feed(cb(USER_ID, find(fake.buttons(USER_ID), "325 UC")))
-    await feed(msg(USER_ID, "👤 My account"))
-    assert "My account" in fake.last_text(USER_ID)
-    await feed(msg(USER_ID, "🎮 Game top-ups"))
-    await feed(cb(USER_ID, find(fake.buttons(USER_ID), "PUBG Mobile")))
-    await feed(cb(USER_ID, find(fake.buttons(USER_ID), "325 UC")))
-    await feed(msg(USER_ID, "5123456789"))
-    await feed(cb(USER_ID, "shop:confirm"))
-    await feed(cb(USER_ID, "shop:confirm"))  # double tap: no second order
-    assert "deducted" in [t for t in (getattr(c, "text", "") for c in fake.sent_to(USER_ID)) if "deducted" in t][0]
+    # Balances screen uses the admin's rate, not the .env default
+    await feed(cb(ADMIN_ID, "adm:rate"))
+    await feed(msg(ADMIN_ID, "14500"))
+    await feed(msg(USER_ID, M("m_balances")))
+    assert "14,500 SYP" in fake.last_text(USER_ID)
+
+    # Withdraw $5 → money held → admin rejects → refunded
+    await feed(msg(USER_ID, M("m_withdraw")))
+    await feed(cb(USER_ID, find(fake.buttons(USER_ID), "ShamCash")))
+    await feed(msg(USER_ID, "5"))
+    await feed(msg(USER_ID, "0999123456"))
+    assert "Withdrawal request" in fake.last_text(USER_ID)
+    assert await _balance(sm) == 500
+    await feed(cb(ADMIN_ID, find(fake.buttons(ADMIN_ID), "Reject")))
+    assert await _balance(sm) == 1000
+
+    # A deposit-only method (Visa) can't be used for a withdrawal, even with a forged button
     async with sm() as s:
-        assert await get_balance(s, USER_ID) == 1000 - 499
+        visa = await s.scalar(select(PaymentMethod).where(PaymentMethod.code == "visa"))
+    await feed(cb(USER_ID, f"wd:m:{visa.id}"))
+    last = fake.calls[-1]
+    assert isinstance(last, AnswerCallbackQuery) and last.show_alert
 
-    # Admin rejects with a reason → refund + user told why
-    await feed(cb(ADMIN_ID, find(fake.buttons(ADMIN_ID), "Reject + refund")))
-    await feed(msg(ADMIN_ID, "Wrong player ID"))
-    async with sm() as s:
-        assert await get_balance(s, USER_ID) == 1000
-    assert "Wrong player ID" in fake.last_text(USER_ID)
-
-    # Buy again, admin delivers
-    await feed(msg(USER_ID, "🎮 Game top-ups"))
-    await feed(cb(USER_ID, find(fake.buttons(USER_ID), "Free Fire")))
-    await feed(cb(USER_ID, find(fake.buttons(USER_ID), "520 Diamonds")))
-    await feed(msg(USER_ID, "998877"))
-    await feed(cb(USER_ID, "shop:confirm"))
-    await feed(cb(ADMIN_ID, find(fake.buttons(ADMIN_ID), "Delivered")))
-    assert "delivered" in fake.last_text(USER_ID)
-
-    # Language switch to Arabic
-    await feed(msg(USER_ID, "🌐 العربية"))
-    assert "تم تغيير اللغة" in fake.last_text(USER_ID)
-
-    # Admin tools: stats, price change, ban
-    await feed(cb(ADMIN_ID, "adm:stats"))
-    assert "Orders delivered today: <b>1</b>" in fake.last_text(ADMIN_ID)
+    # Ban
     await feed(cb(ADMIN_ID, "adm:user"))
     await feed(msg(ADMIN_ID, f"{USER_ID}"))
-    assert "Balance: <b>$5.01</b>" in fake.last_text(ADMIN_ID)
+    assert "Balance: <b>$10.00</b>" in fake.last_text(ADMIN_ID)
     await feed(cb(ADMIN_ID, f"adm:u:ban:{USER_ID}"))
     await feed(msg(USER_ID, "/start"))
-    assert "محظور" in fake.last_text(USER_ID)
+    assert "banned" in fake.last_text(USER_ID)
 
     # A normal user can't reach admin callbacks
-    async with sm() as s:
-        await s.execute(sa_update(PaymentMethod).values(is_active=True))
-        await s.commit()
     before = len(fake.calls)
     await feed(cb(222, "adm:stats"))
     texts = " ".join(str(getattr(c, "text", "")) for c in fake.calls[before:])
     assert "Stats" not in texts
 
 
+async def test_menu_press_cancels_half_finished_step(env):
+    fake, feed, sm = env
+    await _onboard(feed, fake)
+
+    # Start "create account", then press another menu button instead of typing a username
+    await feed(msg(USER_ID, M("m_create_account")))
+    assert "Send a username" in fake.last_text(USER_ID)
+    await feed(msg(USER_ID, M("m_balances")))
+    assert "Your balances" in fake.last_text(USER_ID)
+    await feed(msg(USER_ID, "Topup"))  # must NOT become an account called "Topup"
+    async with sm() as s:
+        assert await s.scalar(select(PlatformAccount.id)) is None
+
+    # A real username works (Agent API not configured → local account)
+    await feed(msg(USER_ID, M("m_create_account")))
+    await feed(msg(USER_ID, "dog123"))
+    assert "Account created" in fake.last_text(USER_ID)
+
+    # "Generate for me" no longer crashes
+    await feed(msg(USER_ID, M("m_create_account")))
+    await feed(cb(USER_ID, "create:gen"))
+    assert "Account created" in fake.last_text(USER_ID)
+    async with sm() as s:
+        assert len(list(await s.scalars(select(PlatformAccount)))) == 2
+
+
+async def test_gift_code_for_two_users(env):
+    fake, feed, sm = env
+    await _onboard(feed, fake, USER_ID)
+    await _onboard(feed, fake, 222)
+    async with sm() as s:
+        s.add(GiftCode(code="DOGS5", amount_cents=500, max_uses=10))
+        await s.commit()
+    for uid in (USER_ID, 222):
+        await feed(msg(uid, M("m_gift")))
+        await feed(msg(uid, "dogs5"))
+        assert "Code activated" in fake.last_text(uid)
+        assert await _balance(sm, uid) == 500
+    await feed(msg(USER_ID, M("m_gift")))
+    await feed(msg(USER_ID, "DOGS5"))
+    assert "already used" in fake.last_text(USER_ID)
+    assert await _balance(sm) == 500
+
+
+async def test_referral_links(env):
+    fake, feed, sm = env
+    await _onboard(feed, fake, USER_ID)
+    await feed(msg(333, "/start ref_987654321"))  # unknown referrer: used to crash
+    assert "اختر لغتك" in fake.last_text(333)
+    await feed(msg(444, f"/start ref_{USER_ID}"))
+    await feed(msg(555, "/start ref_abc"))
+    async with sm() as s:
+        assert (await s.get(DbUser, 333)).referrer_id is None
+        assert (await s.get(DbUser, 444)).referrer_id == USER_ID
+        assert (await s.get(DbUser, 555)).referrer_id is None
+
+
 async def test_forged_callback_is_handled(env):
     fake, feed, _ = env
-    await feed(msg(USER_ID, "/start"))
-    await feed(cb(USER_ID, "lang:ar"))
-    await feed(cb(USER_ID, "gate:accept"))
-    await feed(cb(USER_ID, "shop:p:notanumber"))
+    await _onboard(feed, fake)
+    await feed(cb(USER_ID, "wd:m:notanumber"))
     last = fake.calls[-1]
     assert isinstance(last, AnswerCallbackQuery) and last.show_alert

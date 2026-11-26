@@ -43,10 +43,13 @@ class LedgerKind(StrEnum):
     DEPOSIT = "deposit"
     WITHDRAW = "withdraw"
     PURCHASE = "purchase"
-    REFUND = "refund"
+    # Each kind's ref_id points at ONE table, because (kind, ref_id) is unique.
+    REFUND = "refund"  # ref_id = orders.id
+    WITHDRAW_REFUND = "withdraw_refund"  # ref_id = withdrawals.id
     ADJUST = "adjust"
-    GIFT = "gift"
+    GIFT = "gift"  # ref_id = gift_redemptions.id (NOT gift_codes.id)
     REFERRAL = "referral"
+    TO_SITE = "to_site"  # ref_id = deposits.id — money moved from bot wallet to the site account
 
 
 class Currency(StrEnum):

@@ -157,34 +157,11 @@ async def pending_deposits(cb: CallbackQuery, session: AsyncSession):
 
 
 async def _push_to_platform(session: AsyncSession, deposit: Deposit) -> str | None:
-    """If user has a platform account and Agent API is on, credit the real player wallet."""
-    from app.services.agent_api import agent_api, AgentAPIError
-    from app.models import PlatformAccount
-    from sqlalchemy import select
-    if not agent_api.enabled or not deposit.credited_cents:
-        return None
-    acc = await session.scalar(
-        select(PlatformAccount).where(
-            PlatformAccount.user_id == deposit.user_id,
-            PlatformAccount.is_active == True,  # noqa: E712
-        )
-    )
-    if not acc or not acc.platform_player_id:
-        return None
-    amount = deposit.credited_cents / 100.0
-    try:
-        await agent_api.deposit_to_player(
-            player_id=acc.platform_player_id,
-            amount=amount,
-            currency_code="USD",
-            currency="USD",
-            comment=f"bot top-up #{deposit.id}",
-        )
-        return f"platform +{amount} USD"
-    except AgentAPIError as e:
-        return f"platform error: {e.message}"
-    except Exception as e:
-        return f"platform error: {e}"
+    """Move the approved amount from the bot wallet to the site account (never both). See services/platform.py."""
+    from app.services.agent_api import agent_api
+    from app.services.platform import push_deposit_to_site
+
+    return await push_deposit_to_site(session, deposit, agent_api)
 
 
 async def _tell_user_deposit_approved(bot: Bot, session: AsyncSession, deposit: Deposit) -> None:
@@ -211,7 +188,7 @@ async def approve_deposit(cb: CallbackQuery, session: AsyncSession, bot: Bot):
     note = await _push_to_platform(session, deposit)
     stamp = f"✅ Approved {fmt_usd(deposit.credited_cents)} by {_admin_name(cb)}"
     if note:
-        stamp += f" · {note}"
+        stamp += f" · {escape(note)}"
     await _stamp(cb.message, stamp)
     await _tell_user_deposit_approved(bot, session, deposit)
 
@@ -241,7 +218,8 @@ async def approve_custom_amount(message: Message, session: AsyncSession, state: 
     except AlreadyDecided:
         await message.answer("ℹ️ That top-up was already processed.")
         return
-    await message.answer(f"✅ Top-up #{deposit.id} approved: {fmt_usd(cents)}")
+    note = await _push_to_platform(session, deposit)
+    await message.answer(f"✅ Top-up #{deposit.id} approved: {fmt_usd(cents)}" + (f" · {escape(note)}" if note else ""))
     try:
         await bot.edit_message_reply_markup(chat_id=data["card_chat"], message_id=data["card_msg"], reply_markup=None)
     except Exception:
@@ -811,7 +789,7 @@ async def approve_withdrawal(cb: CallbackQuery, session: AsyncSession, bot: Bot)
         return
     await session.commit()
     wd = await session.get(Withdrawal, wd_id)
-    await cb.message.edit_text(cb.message.text + "\n\n✅ Approved")
+    await _stamp(cb.message, f"✅ Paid out by {_admin_name(cb)}")
     await cb.answer("✅")
     try:
         await bot.send_message(
@@ -852,14 +830,14 @@ async def reject_withdrawal(cb: CallbackQuery, session: AsyncSession, bot: Bot):
         LedgerEntry(
             user_id=wd.user_id,
             amount_cents=wd.amount_cents,
-            kind=LedgerKind.REFUND,
+            kind=LedgerKind.WITHDRAW_REFUND,  # own kind: order refunds use REFUND with order ids
             ref_id=wd.id,
             note=f"Withdraw #{wd.id} rejected",
             created_by=cb.from_user.id,
         )
     )
     await session.commit()
-    await cb.message.edit_text(cb.message.text + "\n\n❌ Rejected + refunded")
+    await _stamp(cb.message, f"❌ Rejected + refunded by {_admin_name(cb)}")
     await cb.answer("❌")
     try:
         await bot.send_message(

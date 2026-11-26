@@ -12,12 +12,15 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
-from app.i18n import both, t
+from app.i18n import both, menu_texts, t
 from app.keyboards import main_menu
-from app.models import GiftCode, GiftRedemption, LedgerEntry, LedgerKind, PlatformAccount, User, utcnow
+from app.models import PlatformAccount, User
 from app.money import fmt_usd
 from app.services.agent_api import AgentAPIError, agent_api
-from app.services.wallet import get_balance, lock_user
+from app.services.gifts import redeem_gift
+from app.services.errors import StoreError
+from app.services.settings_store import get_syp_rate
+from app.services.wallet import get_balance
 from app.states import CreateAccountFlow, GiftFlow
 
 router = Router(name="menu")
@@ -39,7 +42,8 @@ async def create_account_start(message: Message, session: AsyncSession, user: Us
 @router.callback_query(F.data == "create:gen")
 async def create_generate(call: CallbackQuery, session: AsyncSession, user: User, lang: str, state: FSMContext):
     await call.answer()
-    base = (user.first_name or "dog").lower()
+    # User has no first_name column — build the base from username / full name.
+    base = (user.username or user.full_name or "dog").lower()
     base = re.sub(r"[^a-z0-9]", "", base)[:8] or "dog"
     username = f"{base}{secrets.token_hex(3)}"[:16]
     while await session.scalar(select(PlatformAccount.id).where(PlatformAccount.username == username)):
@@ -88,7 +92,7 @@ async def create_generate(call: CallbackQuery, session: AsyncSession, user: User
     )
 
 
-@router.message(CreateAccountFlow.username)
+@router.message(CreateAccountFlow.username, F.text, ~F.text.in_(menu_texts()))
 async def create_account_username(message: Message, session: AsyncSession, user: User, lang: str, state: FSMContext):
     username = (message.text or "").strip()
     # Clean and make it easier: allow letters, numbers, underscore, 3-20
@@ -179,7 +183,8 @@ async def my_accounts(message: Message, session: AsyncSession, user: User, lang:
 async def show_balances(message: Message, session: AsyncSession, user: User, lang: str):
     bot_balance = await get_balance(session, user.id)
     site_balance_txt = "—"
-    rate = f"1 USD = {settings.default_syp_rate:,.0f} SYP"
+    # The rate the admin set (or the rate API saved) — not the .env default.
+    rate = f"1 USD = {await get_syp_rate(session):,.0f} SYP"
 
     # Try real site balance from Agent API
     acc = await session.scalar(
@@ -220,47 +225,17 @@ async def gift_start(message: Message, lang: str, state: FSMContext):
     await message.answer(t(lang, "gift_ask"))
 
 
-@router.message(GiftFlow.code)
+@router.message(GiftFlow.code, F.text, ~F.text.in_(menu_texts()))
 async def gift_redeem(message: Message, session: AsyncSession, user: User, lang: str, state: FSMContext):
-    code_str = (message.text or "").strip().upper()
     await state.clear()
-
-    code = await session.scalar(
-        select(GiftCode).where(GiftCode.code == code_str, GiftCode.is_active == True)  # noqa: E712
-    )
-    if not code:
-        await message.answer(t(lang, "gift_invalid"))
+    try:
+        amount = await redeem_gift(session, user.id, message.text or "")
+    except StoreError as exc:
+        await message.answer(t(lang, exc.code))
         return
-    if code.expires_at and code.expires_at < utcnow():
-        await message.answer(t(lang, "gift_invalid"))
-        return
-    if code.used_count >= code.max_uses:
-        await message.answer(t(lang, "gift_invalid"))
-        return
-
-    already = await session.scalar(
-        select(GiftRedemption.id).where(GiftRedemption.code_id == code.id, GiftRedemption.user_id == user.id)
-    )
-    if already:
-        await message.answer(t(lang, "gift_already"))
-        return
-
-    await lock_user(session, user.id)
-    session.add(GiftRedemption(code_id=code.id, user_id=user.id, amount_cents=code.amount_cents))
-    code.used_count += 1
-    session.add(
-        LedgerEntry(
-            user_id=user.id,
-            amount_cents=code.amount_cents,
-            kind=LedgerKind.GIFT,
-            ref_id=code.id,
-            note=f"Gift code {code.code}",
-        )
-    )
-    await session.commit()
     balance = await get_balance(session, user.id)
     await message.answer(
-        t(lang, "gift_success", amount=fmt_usd(code.amount_cents), balance=fmt_usd(balance)),
+        t(lang, "gift_success", amount=fmt_usd(amount), balance=fmt_usd(balance)),
         reply_markup=main_menu(lang, False),
     )
 

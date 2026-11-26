@@ -30,13 +30,7 @@ async def open_withdraw(message: Message, session: AsyncSession, user: User, lan
         .order_by(PaymentMethod.sort)
     )
     methods = list(rows)
-    if not methods:
-        # Fallback: allow same methods as deposit for now
-        rows = await session.scalars(
-            select(PaymentMethod).where(PaymentMethod.is_active.is_(True)).order_by(PaymentMethod.sort)
-        )
-        methods = list(rows)
-    if not methods:
+    if not methods:  # no fallback to deposit-only methods (e.g. Visa) — you can't pay out to those
         await message.answer(t(lang, "withdraw_empty"))
         return
     await message.answer(
@@ -61,8 +55,10 @@ async def wd_cancel(cb: CallbackQuery, state: FSMContext, lang: str):
 
 @router.callback_query(F.data.startswith("wd:m:"))
 async def pick_wd_method(cb: CallbackQuery, session: AsyncSession, lang: str, state: FSMContext):
-    method = await session.get(PaymentMethod, int(cb.data.rsplit(":", 1)[1]))
-    if method is None:
+    raw_id = cb.data.rsplit(":", 1)[1]
+    method = await session.get(PaymentMethod, int(raw_id)) if raw_id.isdigit() else None
+    # Old buttons can still be tapped after the admin hides a method — re-check here.
+    if method is None or not method.is_active or not method.for_withdraw:
         await cb.answer(t(lang, "err_not_available"), show_alert=True)
         return
     await state.set_state(WithdrawFlow.amount)

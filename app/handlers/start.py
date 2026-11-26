@@ -61,14 +61,13 @@ async def cmd_start(
     # Deep-link referral: /start ref_123456
     if message.text and " " in message.text:
         payload = message.text.split(maxsplit=1)[1].strip()
-        if payload.startswith("ref_") and user.referrer_id is None:
-            try:
-                ref_id = int(payload[4:])
-                if ref_id != user.id:
-                    user.referrer_id = ref_id
-                    await session.commit()
-            except ValueError:
-                pass
+        # Only a brand-new user (hasn't accepted the terms yet) can be referred, and only by a real user.
+        # Before: an unknown ID broke the foreign key and crashed /start.
+        if payload.startswith("ref_") and user.referrer_id is None and not user.accepted_terms:
+            ref_id = int(payload[4:]) if payload[4:].isdigit() else None
+            if ref_id and ref_id != user.id and await session.get(User, ref_id) is not None:
+                user.referrer_id = ref_id
+                await session.commit()
 
     if user.lang and user.accepted_terms and (is_admin or await is_joined(bot, user.id)):
         await send_welcome(message, session, user, user.lang, is_admin)
