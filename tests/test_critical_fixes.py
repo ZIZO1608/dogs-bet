@@ -4,6 +4,7 @@ import pytest
 
 from app.models import GiftCode, LedgerEntry, LedgerKind, PlatformAccount, User
 from app.services import deposits, wallet
+from app.services.agent_api import AgentAPIError
 from app.services.errors import StoreError
 from app.services.gifts import GiftAlreadyUsed, GiftInvalid, redeem_gift
 from app.services.platform import push_deposit_to_site
@@ -21,7 +22,7 @@ class FakeAgentAPI:
     async def deposit_to_player(self, **kwargs):
         self.calls.append(kwargs)
         if self.fail:
-            raise RuntimeError("site down")
+            raise AgentAPIError("site refused", 400)
         return {"ok": True}
 
 

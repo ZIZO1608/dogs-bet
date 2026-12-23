@@ -13,6 +13,8 @@ from app.keyboards import lang_kb, main_menu, terms_kb
 from app.middlewares import support_link
 from app.models import User
 from app.money import fmt_usd
+from app.services.errors import StoreError
+from app.services.gifts import redeem_gift
 from app.services.wallet import get_balance
 
 router = Router(name="start")
@@ -48,6 +50,17 @@ async def send_welcome(message: Message, session: AsyncSession, user: User, lang
     )
 
 
+async def _claim_gift(message: Message, session: AsyncSession, user: User, lang: str, code: str) -> None:
+    """Redeem a code that came from a t.me/<bot>?start=gift_CODE link."""
+    try:
+        amount = await redeem_gift(session, user.id, code)
+    except StoreError as exc:
+        await message.answer(t(lang, exc.code))
+        return
+    balance = await get_balance(session, user.id)
+    await message.answer(t(lang, "gift_success", amount=fmt_usd(amount), balance=fmt_usd(balance)))
+
+
 @router.message(CommandStart())
 async def cmd_start(
     message: Message,
@@ -58,9 +71,12 @@ async def cmd_start(
     state: FSMContext,
 ):
     await state.clear()
+    gift_code = None
     # Deep-link referral: /start ref_123456
     if message.text and " " in message.text:
         payload = message.text.split(maxsplit=1)[1].strip()
+        if payload.startswith("gift_"):
+            gift_code = payload[5:]
         # Only a brand-new user (hasn't accepted the terms yet) can be referred, and only by a real user.
         # Before: an unknown ID broke the foreign key and crashed /start.
         if payload.startswith("ref_") and user.referrer_id is None and not user.accepted_terms:
@@ -71,7 +87,11 @@ async def cmd_start(
 
     if user.lang and user.accepted_terms and (is_admin or await is_joined(bot, user.id)):
         await send_welcome(message, session, user, user.lang, is_admin)
+        if gift_code:
+            await _claim_gift(message, session, user, user.lang, gift_code)
     else:
+        if gift_code:  # kept until the user accepts the terms
+            await state.update_data(gift_code=gift_code)
         await show_gate(message, user)
 
 
@@ -103,6 +123,7 @@ async def accept_terms(
     lang: str,
     is_admin: bool,
     bot: Bot,
+    state: FSMContext,
 ):
     if not is_admin and not await is_joined(bot, user.id, fresh=True):
         await cb.answer(t(lang, "not_joined"), show_alert=True)
@@ -112,6 +133,10 @@ async def accept_terms(
     await cb.answer("✅")
     await cb.message.edit_reply_markup(reply_markup=None)
     await send_welcome(cb.message, session, user, lang, is_admin)
+    gift_code = (await state.get_data()).get("gift_code")
+    if gift_code:
+        await state.clear()
+        await _claim_gift(cb.message, session, user, lang, gift_code)
 
 
 @router.message(F.text.in_(both("m_lang")))

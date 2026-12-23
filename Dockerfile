@@ -10,4 +10,8 @@ COPY app ./app
 
 RUN mkdir -p /bot/data
 
+# Keep the database in the mounted folder. Without this, a plain Dockerfile deploy stores it
+# inside the container and every redeploy wipes all balances.
+ENV DATABASE_URL=sqlite+aiosqlite:////bot/data/dogs_bet.db
+
 CMD ["python", "-m", "app"]

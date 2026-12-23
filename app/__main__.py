@@ -6,7 +6,7 @@ import urllib.request
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
-from aiogram.fsm.storage.memory import MemoryStorage
+from aiogram.fsm.storage.memory import MemoryStorage, SimpleEventIsolation
 from aiogram.types import BotCommand, ErrorEvent
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -44,7 +44,10 @@ async def refresh_syp_rate(sessionmaker: async_sessionmaker[AsyncSession]) -> No
 
 
 def build_dispatcher(sessionmaker: async_sessionmaker[AsyncSession]) -> Dispatcher:
-    dp = Dispatcher(storage=MemoryStorage())
+    dp = Dispatcher(
+        storage=MemoryStorage(),
+        events_isolation=SimpleEventIsolation(),  # one update at a time per user: double taps can't race
+    )
     for observer in (dp.message, dp.callback_query):
         observer.outer_middleware(DbSessionMiddleware(sessionmaker))
         observer.outer_middleware(UserMiddleware())

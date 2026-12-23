@@ -4,7 +4,7 @@ from html import escape
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
-from app.models import Currency, Deposit, Order, PaymentMethod, Status, User
+from app.models import Currency, Deposit, Order, PaymentMethod, Status, User, Withdrawal
 from app.money import fmt_syp, fmt_usd, to_cents
 
 
@@ -33,11 +33,34 @@ def deposit_card(deposit: Deposit, user: User, method: PaymentMethod, rate: floa
     text += "\n\nCheck the transfer in your account before approving."
     kb = InlineKeyboardMarkup(
         inline_keyboard=[
-            [InlineKeyboardButton(text=f"✅ Approve {estimate}", callback_data=f"adm:dep:ok:{deposit.id}")],
+            [InlineKeyboardButton(text=f"✅ Approve {estimate}", callback_data=f"adm:dep:ok:{deposit.id}", style="success")],
             [
                 InlineKeyboardButton(text="✏️ Other amount", callback_data=f"adm:dep:custom:{deposit.id}"),
-                InlineKeyboardButton(text="❌ Reject", callback_data=f"adm:dep:no:{deposit.id}"),
+                InlineKeyboardButton(text="❌ Reject", callback_data=f"adm:dep:no:{deposit.id}", style="danger"),
             ],
+        ]
+    )
+    return text, kb
+
+
+def withdrawal_card(wd: Withdrawal, user: User) -> tuple[str, InlineKeyboardMarkup | None]:
+    text = (
+        f"💸 <b>Withdrawal #{wd.id}</b>\n"
+        f"👤 {who(user)}\n"
+        f"💵 Amount: <b>{fmt_usd(wd.amount_cents)}</b> (already held from their wallet)\n"
+        f"💳 Method: {escape(wd.method_code)}\n"
+        f"📥 To: <code>{escape(wd.destination)}</code>\n"
+        f"🕒 {wd.created_at:%Y-%m-%d %H:%M} UTC"
+    )
+    if wd.status != Status.PENDING:
+        return text, None
+    text += "\n\nSend the money first, then tap Paid."
+    kb = InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text="✅ Paid", callback_data=f"admin:wd:ok:{wd.id}", style="success"),
+                InlineKeyboardButton(text="❌ Reject + refund", callback_data=f"admin:wd:no:{wd.id}", style="danger"),
+            ]
         ]
     )
     return text, kb

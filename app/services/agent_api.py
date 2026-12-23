@@ -203,7 +203,10 @@ class AgentAPI:
         comment: str = "bot deposit",
         money_status: int = 5,
     ) -> dict:
-        await self.ensure_token()
+        try:
+            await self.ensure_token()
+        except Exception as exc:  # no money request was sent yet, so this is a definite failure
+            raise AgentAPIError(f"Agent sign-in failed: {exc}") from exc
         body = {
             "amount": amount,
             "comment": comment,

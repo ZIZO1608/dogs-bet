@@ -52,7 +52,7 @@ TEXTS: dict[str, dict[str, str]] = {
             "🔑 كلمة المرور: <code>{password}</code>\n\n"
             "⚠️ احفظ كلمة المرور في مكان آمن."
         ),
-        "accounts_empty": "You have no accounts yet. Tap Create account.",
+        "accounts_empty": "ليس لديك حسابات بعد. اضغط إنشاء حساب.",
         "accounts_list": "📋 حساباتك على المنصة:\n\n{list}",
         "accounts_item": "👤 <code>{username}</code>\n🔑 <code>{password}</code>\n",
         "create_already": "يمكنك إنشاء حسابات إضافية من نفس البوت.",
@@ -67,7 +67,7 @@ TEXTS: dict[str, dict[str, str]] = {
         ),
 
         # topup
-        "topup_title": "💳 <b>شحن رصيد البوت</b>\n\nرصيدك الحالي: <b>{balance}</b>\nالحد الأدنى: {min}\n\nاختر طريقة الدفع:",
+        "topup_title": "💳 <b>شحن رصيد البوت</b>\n\nرصيدك الحالي: <b>{balance}</b>\n\nاختر طريقة الدفع:",
         "topup_empty": "لا توجد طرق دفع متاحة حالياً.",
         "topup_details": (
             "💳 <b>{method}</b>\n\n"
@@ -119,6 +119,33 @@ TEXTS: dict[str, dict[str, str]] = {
         "terms_channels_msg": "{terms}\n\n{channels}",
         "channels_list": "📢 قنواتنا:\n{list}",
         "no_channels": "لا توجد قنوات مضافة حالياً.",
+
+        # wallet history
+        "btn_history": "🧾 السجل",
+        "btn_topups": "💳 طلبات الشحن",
+        "history_title": "🧾 <b>آخر الحركات</b>\n",
+        "history_empty": "لا توجد حركات بعد.",
+        "lk_deposit": "شحن",
+        "lk_withdraw": "سحب",
+        "lk_purchase": "شراء",
+        "lk_refund": "استرجاع",
+        "lk_withdraw_refund": "إرجاع سحب",
+        "lk_adjust": "تعديل من الإدارة",
+        "lk_gift": "كود هدية",
+        "lk_referral": "مكافأة إحالة",
+        "lk_to_site": "إلى حساب الموقع",
+
+        "create_failed": "لم يتم إنشاء الحساب. جرّب اسماً آخر أو تواصل مع الدعم.",
+        "btn_copy_user": "📋 نسخ الاسم",
+        "btn_copy_pass": "🔑 نسخ كلمة المرور",
+        "btn_copy_link": "📋 نسخ الرابط",
+        "btn_share": "📤 شارك مع أصدقائك",
+        "deposit_approved_site": "✅ تمت الموافقة على الشحن <b>#{id}</b>\nيتم تحويل <b>{credited}</b> إلى حسابك على الموقع 🏟\nرصيد البوت: <b>{balance}</b>",
+        "dest_invalid": "⚠️ العنوان غير صحيح. أرسل عنوان المحفظة أو رقم الحساب كاملاً.",
+        "withdraw_confirm": "🔎 <b>تأكد قبل الإرسال</b>\n\n💵 المبلغ: <b>{amount}</b>\n💳 الطريقة: {method}\n📥 إلى: <code>{dest}</code>\n\nهل البيانات صحيحة؟",
+        "referral_terms": "🎁 تربح <b>{percent}%</b> من أول شحن لكل صديق (حتى {cap}).",
+        "referral_reward": "🎉 صديقك شحن لأول مرة!\nأُضيف <b>{amount}</b> إلى رصيدك.",
+        "referral_share": "🐶 انضم إلي في {store}",
 
         # common
         "btn_confirm": "✅ تأكيد",
@@ -201,7 +228,7 @@ TEXTS: dict[str, dict[str, str]] = {
             "Deposit rate: {rate}"
         ),
 
-        "topup_title": "💳 <b>Top up bot balance</b>\n\nCurrent balance: <b>{balance}</b>\nMinimum: {min}\n\nChoose a payment method:",
+        "topup_title": "💳 <b>Top up bot balance</b>\n\nCurrent balance: <b>{balance}</b>\n\nChoose a payment method:",
         "topup_empty": "No payment methods available right now.",
         "topup_details": (
             "💳 <b>{method}</b>\n\n"
@@ -247,6 +274,32 @@ TEXTS: dict[str, dict[str, str]] = {
         "terms_channels_msg": "{terms}\n\n{channels}",
         "channels_list": "📢 Our channels:\n{list}",
         "no_channels": "No channels added yet.",
+
+        "btn_history": "🧾 History",
+        "btn_topups": "💳 Top-up requests",
+        "history_title": "🧾 <b>Latest activity</b>\n",
+        "history_empty": "No activity yet.",
+        "lk_deposit": "Top-up",
+        "lk_withdraw": "Withdrawal",
+        "lk_purchase": "Purchase",
+        "lk_refund": "Refund",
+        "lk_withdraw_refund": "Withdrawal returned",
+        "lk_adjust": "Admin adjustment",
+        "lk_gift": "Gift code",
+        "lk_referral": "Referral reward",
+        "lk_to_site": "To site account",
+
+        "create_failed": "The account was not created. Try another name or contact support.",
+        "btn_copy_user": "📋 Copy username",
+        "btn_copy_pass": "🔑 Copy password",
+        "btn_copy_link": "📋 Copy link",
+        "btn_share": "📤 Share with friends",
+        "deposit_approved_site": "✅ Top-up <b>#{id}</b> approved\n<b>{credited}</b> is going to your site account 🏟\nBot balance: <b>{balance}</b>",
+        "dest_invalid": "⚠️ That doesn't look right. Send the full wallet address or account number.",
+        "withdraw_confirm": "🔎 <b>Check before sending</b>\n\n💵 Amount: <b>{amount}</b>\n💳 Method: {method}\n📥 To: <code>{dest}</code>\n\nIs this correct?",
+        "referral_terms": "🎁 You earn <b>{percent}%</b> of each friend's first top-up (up to {cap}).",
+        "referral_reward": "🎉 Your friend made their first top-up!\n<b>{amount}</b> was added to your balance.",
+        "referral_share": "🐶 Join me on {store}",
 
         "btn_confirm": "✅ Confirm",
         "btn_cancel": "❌ Cancel",

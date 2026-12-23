@@ -4,6 +4,7 @@ from app.config import settings
 from app.models import Setting
 
 SYP_RATE_KEY = "syp_rate"
+OFFERS_KEY = "offers_html"
 
 
 async def get_setting(session: AsyncSession, key: str) -> str | None:

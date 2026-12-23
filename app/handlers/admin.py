@@ -6,6 +6,7 @@ from datetime import datetime, time, timezone
 from html import escape
 
 from aiogram import Bot, F, Router
+from aiogram.exceptions import TelegramRetryAfter
 from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
@@ -13,13 +14,24 @@ from aiogram.utils.keyboard import InlineKeyboardBuilder
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.cards import deposit_card, order_card
+from app.cards import deposit_card, order_card, withdrawal_card
 from app.config import settings
 from app.i18n import both, menu_texts, t
-from app.models import Deposit, Game, Order, Package, PaymentMethod, Status, User, utcnow
-from app.money import fmt_syp, fmt_usd, parse_usd_to_cents
-from app.notify import notify_user
-from app.services import deposits, orders
+from app.models import (
+    Deposit,
+    Game,
+    LedgerEntry,
+    LedgerKind,
+    Package,
+    PaymentMethod,
+    PlatformAccount,
+    Status,
+    User,
+    Withdrawal,
+)
+from app.money import fmt_syp, fmt_usd, parse_positive_int, parse_usd_to_cents
+from app.notify import notify_user, send_card
+from app.services import deposits, orders, referrals, withdrawals
 from app.services.errors import AlreadyDecided, InsufficientBalance, StoreError
 from app.services.settings_store import get_syp_rate, set_syp_rate
 from app.services.wallet import admin_adjust, get_balance
@@ -43,13 +55,15 @@ def panel_kb() -> InlineKeyboardMarkup:
     kb = InlineKeyboardBuilder()
     kb.button(text="📊 Stats", callback_data="adm:stats")
     kb.button(text="💰 Pending top-ups", callback_data="adm:deps")
-    kb.button(text="📦 Pending orders", callback_data="adm:ords")
-    kb.button(text="🎮 Games & prices", callback_data="adm:games")
+    kb.button(text="💸 Pending withdrawals", callback_data="adm:wds")
+    kb.button(text="🎟 Gift codes", callback_data="adm:gifts")
+    kb.button(text="🎁 Offers text", callback_data="adm:offers")
+    kb.button(text="👥 Referral reward", callback_data="adm:ref")
     kb.button(text="💳 Payment methods", callback_data="adm:methods")
     kb.button(text="👤 Find user", callback_data="adm:user")
     kb.button(text="📢 Broadcast", callback_data="adm:bc")
     kb.button(text="💱 SYP rate", callback_data="adm:rate")
-    kb.adjust(1, 2, 2, 2, 1)
+    kb.adjust(1, 2, 2, 2, 2, 1)
     return kb.as_markup()
 
 
@@ -57,7 +71,7 @@ async def _stamp(message: Message, line: str) -> None:
     """Append a decision line to an admin card (photo caption or text) and drop its buttons."""
     body = message.html_text or ""
     try:
-        if message.photo:
+        if message.caption is not None:  # receipt card (photo or file)
             await message.edit_caption(caption=f"{body}\n\n{line}"[:1024], reply_markup=None)
         else:
             await message.edit_text(f"{body}\n\n{line}", reply_markup=None)
@@ -113,24 +127,28 @@ async def stats(cb: CallbackQuery, session: AsyncSession):
         select(func.sum(Deposit.credited_cents)).where(Deposit.status == Status.APPROVED, Deposit.decided_at >= today)
     )
     dep_all = await scalar(select(func.sum(Deposit.credited_cents)).where(Deposit.status == Status.APPROVED))
-    ord_today = await scalar(
-        select(func.sum(Order.price_cents)).where(Order.status == Status.COMPLETED, Order.decided_at >= today)
+    paid = select(func.sum(Withdrawal.amount_cents)).where(Withdrawal.status == Status.COMPLETED)
+    wd_today = await scalar(paid.where(Withdrawal.decided_at >= today))
+    wd_all = await scalar(paid)
+    bonus_all = await scalar(
+        select(func.sum(LedgerEntry.amount_cents)).where(LedgerEntry.kind.in_([LedgerKind.GIFT, LedgerKind.REFERRAL]))
     )
-    ord_today_n = await scalar(
-        select(func.count(Order.id)).where(Order.status == Status.COMPLETED, Order.decided_at >= today)
-    )
-    ord_all = await scalar(select(func.sum(Order.price_cents)).where(Order.status == Status.COMPLETED))
+    wallets = await scalar(select(func.sum(LedgerEntry.amount_cents)))
     pend_dep = await scalar(select(func.count(Deposit.id)).where(Deposit.status == Status.PENDING))
-    pend_ord = await scalar(select(func.count(Order.id)).where(Order.status == Status.PENDING))
+    pend_wd = await scalar(select(func.count(Withdrawal.id)).where(Withdrawal.status == Status.PENDING))
+    pend_wd_sum = await scalar(select(func.sum(Withdrawal.amount_cents)).where(Withdrawal.status == Status.PENDING))
 
     text = (
         "📊 <b>Stats</b> (UTC day)\n\n"
         f"👥 Users: <b>{users}</b> (+{users_today} today)\n\n"
         f"💰 Top-ups approved today: <b>{fmt_usd(dep_today)}</b>\n"
         f"💰 Top-ups approved all time: {fmt_usd(dep_all)}\n\n"
-        f"📦 Orders delivered today: <b>{ord_today_n}</b> · {fmt_usd(ord_today)}\n"
-        f"📦 Orders delivered all time: {fmt_usd(ord_all)}\n\n"
-        f"⏳ Pending: {pend_dep} top-ups · {pend_ord} orders"
+        f"💸 Withdrawals paid today: <b>{fmt_usd(wd_today)}</b>\n"
+        f"💸 Withdrawals paid all time: {fmt_usd(wd_all)}\n\n"
+        f"📈 Top-ups − withdrawals today: <b>{fmt_usd(dep_today - wd_today)}</b>\n"
+        f"🎁 Gifts + referral rewards given: {fmt_usd(bonus_all)}\n"
+        f"🏦 Sitting in users' bot wallets: <b>{fmt_usd(wallets)}</b>\n\n"
+        f"⏳ Pending: {pend_dep} top-ups · {pend_wd} withdrawals ({fmt_usd(pend_wd_sum)})"
     )
     await cb.message.edit_text(text, reply_markup=InlineKeyboardMarkup(inline_keyboard=[_back()]))
     await cb.answer()
@@ -140,7 +158,7 @@ async def stats(cb: CallbackQuery, session: AsyncSession):
 
 
 @router.callback_query(F.data == "adm:deps")
-async def pending_deposits(cb: CallbackQuery, session: AsyncSession):
+async def pending_deposits(cb: CallbackQuery, session: AsyncSession, bot: Bot):
     rows = await deposits.list_pending(session)
     if not rows:
         await cb.answer("No pending top-ups 👌", show_alert=True)
@@ -149,10 +167,7 @@ async def pending_deposits(cb: CallbackQuery, session: AsyncSession):
     await cb.answer()
     for d in rows:
         text, kb = deposit_card(d, d.user, d.method, rate)
-        if d.proof_file_id:
-            await cb.message.answer_photo(d.proof_file_id, caption=text, reply_markup=kb)
-        else:
-            await cb.message.answer(text, reply_markup=kb)
+        await send_card(bot, cb.message.chat.id, text, kb, d.proof_file_id)
 
 
 
@@ -167,11 +182,20 @@ async def _push_to_platform(session: AsyncSession, deposit: Deposit) -> str | No
 async def _tell_user_deposit_approved(bot: Bot, session: AsyncSession, deposit: Deposit) -> None:
     user = await session.get(User, deposit.user_id)
     balance = await get_balance(session, deposit.user_id)
+    moved_to_site = await session.scalar(
+        select(LedgerEntry.id).where(LedgerEntry.kind == LedgerKind.TO_SITE, LedgerEntry.ref_id == deposit.id)
+    )
+    key = "deposit_approved_site" if moved_to_site else "deposit_approved"
     await notify_user(
         bot,
         deposit.user_id,
-        t(user.lang, "deposit_approved", id=deposit.id, credited=fmt_usd(deposit.credited_cents), balance=fmt_usd(balance)),
+        t(user.lang, key, id=deposit.id, credited=fmt_usd(deposit.credited_cents), balance=fmt_usd(balance)),
     )
+    reward = await referrals.pay_reward(session, deposit)
+    if reward:
+        inviter_id, cents = reward
+        inviter = await session.get(User, inviter_id)
+        await notify_user(bot, inviter_id, t(inviter.lang, "referral_reward", amount=fmt_usd(cents)))
 
 
 @router.callback_query(F.data.startswith("adm:dep:ok:"))
@@ -542,6 +566,10 @@ async def _method_view(session: AsyncSession, method_id: int) -> tuple[str, Inli
                 InlineKeyboardButton(text="✏️ Details EN", callback_data=f"adm:m:det:en:{m.id}"),
                 InlineKeyboardButton(text="✏️ Details AR", callback_data=f"adm:m:det:ar:{m.id}"),
             ],
+            [
+                InlineKeyboardButton(text="🖼 QR ✅" if m.qr_file_id else "🖼 Add QR", callback_data=f"adm:m:qr:{m.id}"),
+                InlineKeyboardButton(text="🔢 Minimum", callback_data=f"adm:m:min:{m.id}"),
+            ],
             [InlineKeyboardButton(text="👁 Hide" if m.is_active else "👁 Show", callback_data=f"adm:m:tog:{m.id}")],
             _back("adm:methods"),
         ]
@@ -601,12 +629,56 @@ async def method_details_save(message: Message, session: AsyncSession, state: FS
     await message.answer("✅ Saved.\n\n" + text, reply_markup=kb)
 
 
+@router.callback_query(F.data.startswith("adm:m:qr:"))
+async def method_qr_start(cb: CallbackQuery, state: FSMContext):
+    await state.set_state(AdminFlow.method_qr)
+    await state.update_data(method_id=int(cb.data.rsplit(":", 1)[1]))
+    await cb.message.answer("🖼 Send the QR as a photo, or <code>-</code> to remove it:", reply_markup=CANCEL_KB)
+    await cb.answer()
+
+
+@router.message(AdminFlow.method_qr, F.photo | (F.text == "-"))
+async def method_qr_save(message: Message, session: AsyncSession, state: FSMContext):
+    m = await session.get(PaymentMethod, (await state.get_data())["method_id"])
+    await state.clear()
+    m.qr_file_id = message.photo[-1].file_id if message.photo else None
+    await session.commit()
+    text, kb = await _method_view(session, m.id)
+    await message.answer("✅ Saved.\n\n" + text, reply_markup=kb)
+
+
+@router.callback_query(F.data.startswith("adm:m:min:"))
+async def method_min_start(cb: CallbackQuery, state: FSMContext):
+    await state.set_state(AdminFlow.method_min)
+    await state.update_data(method_id=int(cb.data.rsplit(":", 1)[1]))
+    await cb.message.answer("🔢 Send the new minimum (whole number, in the method's currency):", reply_markup=CANCEL_KB)
+    await cb.answer()
+
+
+@router.message(AdminFlow.method_min, F.text, TYPING)
+async def method_min_save(message: Message, session: AsyncSession, state: FSMContext):
+    value = parse_positive_int(message.text)
+    if value is None:
+        await message.answer("Send a whole number like 10")
+        return
+    m = await session.get(PaymentMethod, (await state.get_data())["method_id"])
+    await state.clear()
+    m.min_amount = value
+    await session.commit()
+    text, kb = await _method_view(session, m.id)
+    await message.answer("✅ Saved.\n\n" + text, reply_markup=kb)
+
+
 # ───────────────────────── users ─────────────────────────
 
 
 async def _user_view(session: AsyncSession, user: User) -> tuple[str, InlineKeyboardMarkup]:
     balance = await get_balance(session, user.id)
-    n_orders = await session.scalar(select(func.count(Order.id)).where(Order.user_id == user.id))
+    n_wds = await session.scalar(
+        select(func.count(Withdrawal.id)).where(Withdrawal.user_id == user.id, Withdrawal.status == Status.COMPLETED)
+    )
+    n_refs = await session.scalar(select(func.count(User.id)).where(User.referrer_id == user.id))
+    accounts = await session.scalars(select(PlatformAccount.username).where(PlatformAccount.user_id == user.id))
     n_deps = await session.scalar(
         select(func.count(Deposit.id)).where(Deposit.user_id == user.id, Deposit.status == Status.APPROVED)
     )
@@ -614,7 +686,9 @@ async def _user_view(session: AsyncSession, user: User) -> tuple[str, InlineKeyb
         f"👤 <b>{escape(user.full_name or '—')}</b> {('@' + escape(user.username)) if user.username else ''}\n"
         f"🆔 <code>{user.id}</code> · lang: {user.lang or '—'}\n"
         f"💰 Balance: <b>{fmt_usd(balance)}</b>\n"
-        f"📦 Orders: {n_orders or 0} · 💳 Approved top-ups: {n_deps or 0}\n"
+        f"💳 Approved top-ups: {n_deps or 0} · 💸 Paid withdrawals: {n_wds or 0}\n"
+        f"🎮 Site accounts: {escape(', '.join(accounts)) or '—'}\n"
+        f"👥 Invited: {n_refs or 0} · Invited by: {user.referrer_id or '—'}\n"
         f"Joined: {user.created_at:%Y-%m-%d}\n"
         f"Status: {'⛔️ BANNED' if user.is_banned else '✅ active'}"
     )
@@ -734,15 +808,29 @@ async def broadcast_go(cb: CallbackQuery, session: AsyncSession, state: FSMConte
     await cb.message.edit_text("📢 Sending…")
     await cb.answer()
     user_ids = list(await session.scalars(select(User.id).where(User.is_banned.is_(False))))
+    # In the background, so the admin can keep approving requests while it runs.
+    task = asyncio.create_task(_broadcast(bot, user_ids, data["src_chat"], data["src_msg"], cb.message))
+    _broadcasts.add(task)
+    task.add_done_callback(_broadcasts.discard)
+
+
+_broadcasts: set[asyncio.Task] = set()  # keeps running tasks from being garbage-collected
+
+
+async def _broadcast(bot: Bot, user_ids: list[int], src_chat: int, src_msg: int, status: Message) -> None:
     sent = failed = 0
     for uid in user_ids:
         try:
-            await bot.copy_message(uid, data["src_chat"], data["src_msg"])
+            try:
+                await bot.copy_message(uid, src_chat, src_msg)
+            except TelegramRetryAfter as exc:  # Telegram asked us to slow down: wait, then retry once
+                await asyncio.sleep(exc.retry_after)
+                await bot.copy_message(uid, src_chat, src_msg)
             sent += 1
         except Exception:
             failed += 1
         await asyncio.sleep(0.05)  # stay under Telegram's ~30 msg/s limit
-    await cb.message.edit_text(f"📢 Broadcast done: ✅ {sent} sent · ❌ {failed} failed (blocked the bot).")
+    await status.edit_text(f"📢 Broadcast done: ✅ {sent} sent · ❌ {failed} failed (blocked the bot).")
 
 
 # ───────────────────────── SYP rate ─────────────────────────
@@ -771,80 +859,42 @@ async def rate_save(message: Message, session: AsyncSession, state: FSMContext):
     await message.answer(f"✅ Rate saved: 1 USD = {rate:,.0f} SYP", reply_markup=panel_kb())
 
 
-# ───────────────────────── Withdrawals ─────────────────────────
+# ───────────────────────── withdrawals ─────────────────────────
+
+
+@router.callback_query(F.data == "adm:wds")
+async def pending_withdrawals(cb: CallbackQuery, session: AsyncSession):
+    rows = await withdrawals.list_pending(session)
+    if not rows:
+        await cb.answer("No pending withdrawals 👌", show_alert=True)
+        return
+    await cb.answer()
+    for wd in rows:
+        text, kb = withdrawal_card(wd, wd.user)
+        await cb.message.answer(text, reply_markup=kb)
 
 
 @router.callback_query(F.data.startswith("admin:wd:ok:"))
 async def approve_withdrawal(cb: CallbackQuery, session: AsyncSession, bot: Bot):
-    wd_id = int(cb.data.rsplit(":", 1)[1])
-    from app.models import Withdrawal
-    from sqlalchemy import update as sa_update
-    result = await session.execute(
-        sa_update(Withdrawal)
-        .where(Withdrawal.id == wd_id, Withdrawal.status == Status.PENDING)
-        .values(status=Status.COMPLETED, decided_by=cb.from_user.id, decided_at=utcnow())
-    )
-    if result.rowcount != 1:
+    try:
+        wd = await withdrawals.approve_withdrawal(session, int(cb.data.rsplit(":", 1)[1]), cb.from_user.id)
+    except AlreadyDecided:
         await cb.answer("Already processed", show_alert=True)
         return
-    await session.commit()
-    wd = await session.get(Withdrawal, wd_id)
-    await _stamp(cb.message, f"✅ Paid out by {_admin_name(cb)}")
     await cb.answer("✅")
-    try:
-        await bot.send_message(
-            wd.user_id,
-            t("ar", "withdraw_approved", id=wd.id, amount=fmt_usd(wd.amount_cents))
-            + "\n"
-            + t("en", "withdraw_approved", id=wd.id, amount=fmt_usd(wd.amount_cents)),
-        )
-    except Exception:
-        pass
+    await _stamp(cb.message, f"✅ Paid out by {_admin_name(cb)}")
+    user = await session.get(User, wd.user_id)
+    await notify_user(bot, wd.user_id, t(user.lang, "withdraw_approved", id=wd.id, amount=fmt_usd(wd.amount_cents)))
 
 
 @router.callback_query(F.data.startswith("admin:wd:no:"))
 async def reject_withdrawal(cb: CallbackQuery, session: AsyncSession, bot: Bot):
-    wd_id = int(cb.data.rsplit(":", 1)[1])
-    from app.models import Withdrawal, LedgerEntry, LedgerKind
-    from sqlalchemy import update as sa_update
-    from app.services.wallet import lock_user
-
-    wd = await session.get(Withdrawal, wd_id)
-    if wd is None or wd.status != Status.PENDING:
-        await cb.answer("Already processed", show_alert=True)
-        return
-
-    await lock_user(session, wd.user_id)
-    result = await session.execute(
-        sa_update(Withdrawal)
-        .where(Withdrawal.id == wd_id, Withdrawal.status == Status.PENDING)
-        .values(status=Status.REJECTED, decided_by=cb.from_user.id, decided_at=utcnow())
-    )
-    if result.rowcount != 1:
-        await session.rollback()
-        await cb.answer("Already processed", show_alert=True)
-        return
-
-    # Refund the held amount
-    session.add(
-        LedgerEntry(
-            user_id=wd.user_id,
-            amount_cents=wd.amount_cents,
-            kind=LedgerKind.WITHDRAW_REFUND,  # own kind: order refunds use REFUND with order ids
-            ref_id=wd.id,
-            note=f"Withdraw #{wd.id} rejected",
-            created_by=cb.from_user.id,
-        )
-    )
-    await session.commit()
-    await _stamp(cb.message, f"❌ Rejected + refunded by {_admin_name(cb)}")
-    await cb.answer("❌")
     try:
-        await bot.send_message(
-            wd.user_id,
-            t("ar", "withdraw_rejected", id=wd.id, note="")
-            + "\n"
-            + t("en", "withdraw_rejected", id=wd.id, note=""),
-        )
-    except Exception:
-        pass
+        wd = await withdrawals.reject_withdrawal(session, int(cb.data.rsplit(":", 1)[1]), cb.from_user.id)
+    except AlreadyDecided:
+        await cb.answer("Already processed", show_alert=True)
+        return
+    await cb.answer("❌")
+    await _stamp(cb.message, f"❌ Rejected + refunded by {_admin_name(cb)}")
+    user = await session.get(User, wd.user_id)
+    await notify_user(bot, wd.user_id, t(user.lang, "withdraw_rejected", id=wd.id, note=""))
