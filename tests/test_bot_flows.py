@@ -26,7 +26,7 @@ from sqlalchemy import select
 
 from app.__main__ import build_dispatcher
 from app.db import create_tables, make_engine, make_sessionmaker
-from app.handlers import account, admin, admin_growth, fallback, menu, start, topup, withdraw
+from app.handlers import account, admin, admin_growth, admin_site, fallback, menu, start, topup, transfer, withdraw
 from app.i18n import t
 from app.models import GiftCode, PaymentMethod, PlatformAccount
 from app.models import User as DbUser
@@ -131,7 +131,7 @@ async def env(tmp_path):
     fake = FakeTelegram()
     bot = Bot("42:TEST", session=fake)
     # Routers are module singletons; detach them so each test can build a fresh dispatcher.
-    for module in (account, admin, admin_growth, fallback, menu, start, topup, withdraw):
+    for module in (account, admin, admin_growth, admin_site, fallback, menu, start, topup, transfer, withdraw):
         module.router._parent_router = None
     dp = build_dispatcher(sm)
 

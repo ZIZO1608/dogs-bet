@@ -4,7 +4,7 @@ from html import escape
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
-from app.models import Currency, Deposit, Order, PaymentMethod, Status, User, Withdrawal
+from app.models import Currency, Deposit, Order, PaymentMethod, PlatformAccount, SiteTransfer, Status, User, Withdrawal
 from app.money import fmt_syp, fmt_usd, to_cents
 
 
@@ -60,6 +60,31 @@ def withdrawal_card(wd: Withdrawal, user: User) -> tuple[str, InlineKeyboardMark
             [
                 InlineKeyboardButton(text="✅ Paid", callback_data=f"admin:wd:ok:{wd.id}", style="success"),
                 InlineKeyboardButton(text="❌ Reject + refund", callback_data=f"admin:wd:no:{wd.id}", style="danger"),
+            ]
+        ]
+    )
+    return text, kb
+
+
+def transfer_card(tr: SiteTransfer, user: User, account: PlatformAccount) -> tuple[str, InlineKeyboardMarkup]:
+    """A transfer the site never confirmed. The admin looks at the site and tells the bot what happened."""
+    if tr.to_bot:
+        way, look = "site → bot", "was it taken from the player?"
+    else:
+        way, look = "bot → site", "did the player receive it?"
+    text = (
+        f"⚠️ <b>Unconfirmed transfer #{tr.id}</b> ({way})\n"
+        f"👤 {who(user)}\n"
+        f"🎮 {escape(account.username)} · player <code>{escape(account.platform_player_id or '—')}</code>\n"
+        f"💵 <b>{fmt_usd(tr.amount_cents)}</b>\n"
+        f"🕒 {tr.created_at:%Y-%m-%d %H:%M} UTC\n\n"
+        f"Check the site ({look}) for the comment <code>bot transfer #{tr.id}</code>, then answer:"
+    )
+    kb = InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text="✅ Yes, it moved", callback_data=f"adm:tr:yes:{tr.id}", style="success"),
+                InlineKeyboardButton(text="❌ No, it didn't", callback_data=f"adm:tr:no:{tr.id}", style="danger"),
             ]
         ]
     )

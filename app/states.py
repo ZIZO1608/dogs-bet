@@ -14,6 +14,11 @@ class WithdrawFlow(StatesGroup):
     confirm = State()
 
 
+class TransferFlow(StatesGroup):
+    amount = State()
+    confirm = State()
+
+
 class CreateAccountFlow(StatesGroup):
     username = State()
 

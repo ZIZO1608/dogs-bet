@@ -13,23 +13,15 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-import aiohttp
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Deposit, LedgerEntry, LedgerKind, PlatformAccount
-from app.services.agent_api import AgentAPIError
+from app.services.agent_api import definitely_failed
 from app.services.wallet import get_balance, lock_user
 
 log = logging.getLogger(__name__)
-
-
-def _surely_not_credited(exc: Exception) -> bool:
-    """True only when the site definitely did not take the deposit."""
-    if isinstance(exc, AgentAPIError):
-        return exc.code is None or exc.code < 500  # explicit refusal; a 5xx proves nothing
-    return isinstance(exc, aiohttp.ClientConnectorError)  # the request never left
 
 
 async def push_deposit_to_site(session: AsyncSession, deposit: Deposit, api: Any) -> str | None:
@@ -77,13 +69,11 @@ async def push_deposit_to_site(session: AsyncSession, deposit: Deposit, api: Any
         await api.deposit_to_player(
             player_id=player_id,
             amount=amount,
-            currency_code="USD",
-            currency="USD",
             comment=f"bot top-up #{deposit.id}",
         )
     except Exception as exc:
         log.warning("Site deposit failed for top-up #%s", deposit.id, exc_info=True)
-        if not _surely_not_credited(exc):
+        if not definitely_failed(exc):
             return (
                 f"⚠️ SITE DID NOT CONFIRM {amount:.2f} USD for {acc.username} (player {player_id}). "
                 "Check the site: if it was NOT credited, give it back with ± Adjust balance"

@@ -63,7 +63,10 @@ def panel_kb() -> InlineKeyboardMarkup:
     kb.button(text="👤 Find user", callback_data="adm:user")
     kb.button(text="📢 Broadcast", callback_data="adm:bc")
     kb.button(text="💱 SYP rate", callback_data="adm:rate")
-    kb.adjust(1, 2, 2, 2, 2, 1)
+    kb.button(text="🔌 Site connection", callback_data="adm:site")
+    kb.button(text="🔁 Unconfirmed transfers", callback_data="adm:trs")
+    kb.button(text="💾 Send me a backup", callback_data="adm:backup")
+    kb.adjust(1, 2, 2, 2, 2, 2, 1)
     return kb.as_markup()
 
 
@@ -696,6 +699,7 @@ async def _user_view(session: AsyncSession, user: User) -> tuple[str, InlineKeyb
         inline_keyboard=[
             [InlineKeyboardButton(text="± Adjust balance", callback_data=f"adm:u:adj:{user.id}")],
             [InlineKeyboardButton(text="✅ Unban" if user.is_banned else "⛔️ Ban", callback_data=f"adm:u:ban:{user.id}")],
+            [InlineKeyboardButton(text="🔗 Link site accounts", callback_data=f"adm:link:{user.id}")],
             _back(),
         ]
     )

@@ -8,8 +8,10 @@ Base URL example: https://example.com  (paths are /global/api/UserApi/...)
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
+from decimal import Decimal
 from typing import Any
 
 import aiohttp
@@ -19,12 +21,22 @@ from app.config import settings
 log = logging.getLogger("dogs_bet.agent_api")
 
 
+CURRENCY = "USD"  # the bot wallet is in USD, so only USD site wallets are used
+
+
 class AgentAPIError(Exception):
     def __init__(self, message: str, code: int | None = None, raw: Any = None):
         super().__init__(message)
         self.message = message
         self.code = code
         self.raw = raw
+
+
+def definitely_failed(exc: Exception) -> bool:
+    """True only when the site certainly did NOT move the money. Timeouts, dropped connections and 5xx prove nothing."""
+    if isinstance(exc, AgentAPIError):
+        return exc.code is None or (exc.code < 500 and exc.code != 408)
+    return isinstance(exc, aiohttp.ClientConnectorError)  # the request never left
 
 
 class AgentAPI:
@@ -37,6 +49,7 @@ class AgentAPI:
         self._access: str | None = None
         self._refresh: str | None = None
         self._access_expires_at: float = 0  # monotonic
+        self._token_lock = asyncio.Lock()
         self.affiliate_id: str | None = None  # from JWT, used as parentId
 
     @property
@@ -47,30 +60,50 @@ class AgentAPI:
         # path like "global/api/UserApi/signIn"
         return f"{self.base_url}/{path.lstrip('/')}"
 
-    async def _post(self, path: str, body: dict, *, auth: bool = True) -> dict:
-        headers = {"Content-Type": "application/json"}
-        if auth:
-            if not self._access:
-                await self.sign_in()
-            headers["Authorization"] = f"Bearer {self._access}"
-
+    async def _send(self, path: str, body: dict, token: str) -> tuple[int, Any]:
+        headers = {"Content-Type": "application/json", "Authorization": f"Bearer {token}"}
         async with aiohttp.ClientSession() as session:
-            async with session.post(self._url(path), json=body, headers=headers, timeout=aiohttp.ClientTimeout(total=30)) as resp:
-                data = await resp.json(content_type=None)
-                if resp.status == 401 or (isinstance(data, dict) and data.get("result") == "ex"):
-                    # token expired — refresh once and retry
-                    await self.refresh()
-                    headers["Authorization"] = f"Bearer {self._access}"
-                    async with session.post(self._url(path), json=body, headers=headers, timeout=aiohttp.ClientTimeout(total=30)) as resp2:
-                        data = await resp2.json(content_type=None)
-                        if resp2.status >= 400:
-                            raise AgentAPIError(self._err_msg(data), resp2.status, data)
-                        return data
-                if resp.status == 403:
-                    raise AgentAPIError("No permission for this action", 403, data)
-                if resp.status >= 400:
-                    raise AgentAPIError(self._err_msg(data), resp.status, data)
-                return data
+            async with session.post(
+                self._url(path), json=body, headers=headers, timeout=aiohttp.ClientTimeout(total=30)
+            ) as resp:
+                try:
+                    return resp.status, await resp.json(content_type=None)
+                except ValueError as exc:  # an HTML error page, for example
+                    raise AgentAPIError(f"Unreadable answer (HTTP {resp.status})", max(resp.status, 400), None) from exc
+
+    async def _post(self, path: str, body: dict) -> dict:
+        token = await self._valid_token()
+        status, data = await self._send(path, body, token)
+        if self._token_refused(status, data):
+            # The request was refused before doing anything, so sending it again is safe.
+            try:
+                token = await self._valid_token(refused=token)
+            except Exception as exc:
+                raise AgentAPIError(f"Agent sign-in failed: {exc}", 401) from exc
+            status, data = await self._send(path, body, token)
+            if self._token_refused(status, data):
+                raise AgentAPIError("The site keeps refusing the agent login", 401, data)
+        if status == 403:
+            raise AgentAPIError("No permission for this action", 403, data)
+        if status >= 400:
+            raise AgentAPIError(self._err_msg(data), status, data)
+        if not isinstance(data, dict):
+            raise AgentAPIError("Unexpected answer from the site", 502, data)
+        return data
+
+    @staticmethod
+    def _token_refused(status: int, data: Any) -> bool:
+        return status == 401 or (isinstance(data, dict) and data.get("result") == "ex")
+
+    async def _valid_token(self, refused: str | None = None) -> str:
+        """The current access token. Only ONE pair is valid per agent, and every sign-in or refresh kills
+        the previous one, so token changes go through a lock and are skipped if somebody already did it."""
+        async with self._token_lock:
+            stale = self._access is None or time.monotonic() > self._access_expires_at
+            if stale or self._access == refused:
+                await self.refresh()
+            assert self._access is not None
+            return self._access
 
     @staticmethod
     def _err_msg(data: Any) -> str:
@@ -137,21 +170,11 @@ class AgentAPI:
                 self._access_expires_at = time.monotonic() + 3500
                 log.info("Agent API token refreshed")
 
-    async def ensure_token(self) -> None:
-        if not self._access or time.monotonic() > self._access_expires_at:
-            if self._refresh:
-                try:
-                    await self.refresh()
-                    return
-                except Exception:
-                    pass
-            await self.sign_in()
-
     # ── Player endpoints ───────────────────────────────────────────────────
 
     async def register_player(self, login: str, password: str, email: str | None = None, parent_id: str | None = None) -> dict:
         """Register a new player under this agent. Returns dict with playerId if found."""
-        await self.ensure_token()
+        await self._valid_token()  # sign-in fills affiliate_id
         pid = parent_id or self.affiliate_id
         if not pid:
             raise AgentAPIError("Agent affiliateId missing — cannot register player")
@@ -164,26 +187,45 @@ class AgentAPI:
         data = await self._post("global/api/UserApi/registerPlayer", {"player": player})
         if data.get("result") is False:
             raise AgentAPIError(self._err_msg(data), raw=data)
-        # Fetch the new player to get real playerId
-        try:
-            players = await self.get_players()
-            for p in players:
-                if p.get("username") == login:
-                    return {"playerId": p.get("playerId"), "username": login}
-        except Exception:
-            log.warning("Could not fetch playerId after register", exc_info=True)
-        return {"playerId": None, "username": login, "result": data.get("result")}
+        # The answer is just 1, so look the new player up to learn the playerId.
+        player_id = None
+        for wait in (0, 1, 2):  # a new player may take a moment to appear
+            await asyncio.sleep(wait)
+            try:
+                player_id = await self.find_player_id(login)
+            except Exception:
+                log.warning("Could not fetch playerId after register", exc_info=True)
+            if player_id:
+                break
+        return {"playerId": player_id, "username": login}
 
-    async def get_players(self) -> list[dict]:
-        """List players under current agent."""
-        await self.ensure_token()
-        data = await self._post("global/api/UserApi/getPlayersForCurrentAgent", {})
-        result = data.get("result") or {}
-        return result.get("records") or []
+    async def find_player_id(self, login: str) -> str | None:
+        """playerId of the player with exactly this login. The site only offers a "like" search."""
+        page = 20
+        for start in range(0, page * 10, page):
+            data = await self._post(
+                "global/api/UserApi/getPlayersForCurrentAgent",
+                {
+                    "start": start,
+                    "limit": page,
+                    "filter": {
+                        "withoutTotalCount": {"action": "=", "value": True},
+                        "userName": {"action": "like", "value": login, "valueLabel": login},
+                    },
+                    "isNextPage": False,
+                },
+            )
+            result = data.get("result")
+            records = (result.get("records") if isinstance(result, dict) else None) or []
+            for p in records:
+                if str(p.get("username") or "").casefold() == login.casefold() and p.get("playerId"):
+                    return str(p["playerId"])
+            if len(records) < page:
+                break
+        return None
 
     async def get_player_balance(self, player_id: str) -> list[dict]:
         """Return list of balance objects for the player."""
-        await self.ensure_token()
         data = await self._post("global/api/UserApi/getPlayerBalanceById", {"playerId": str(player_id)})
         result = data.get("result")
         if result is False or result is None:
@@ -194,57 +236,42 @@ class AgentAPI:
             return [result]
         return []
 
-    async def deposit_to_player(
-        self,
-        player_id: str,
-        amount: float,
-        currency_code: str = "USD",
-        currency: str = "USD",
-        comment: str = "bot deposit",
-        money_status: int = 5,
-    ) -> dict:
+    async def get_player_usd_cents(self, player_id: str) -> int | None:
+        """The player's USD balance in cents, or None if they have no USD wallet."""
+        for row in await self.get_player_balance(player_id):
+            if row.get("currencyCode") == CURRENCY:
+                return int(Decimal(str(row.get("balance") or 0)) * 100)
+        return None
+
+    async def _move_money(self, path: str, player_id: str, amount: float, comment: str) -> dict:
         try:
-            await self.ensure_token()
+            await self._valid_token()
         except Exception as exc:  # no money request was sent yet, so this is a definite failure
             raise AgentAPIError(f"Agent sign-in failed: {exc}") from exc
         body = {
             "amount": amount,
             "comment": comment,
             "playerId": str(player_id),
-            "currencyCode": currency_code,
-            "currency": currency,
-            "moneyStatus": money_status,
+            "currencyCode": CURRENCY,
+            "currency": CURRENCY,
+            "moneyStatus": 5,
         }
-        data = await self._post("global/api/UserApi/depositToPlayer", body)
-        if data.get("result") is False:
+        data = await self._post(path, body)
+        result = data.get("result")
+        if result is False:
             raise AgentAPIError(self._err_msg(data), raw=data)
-        return data.get("result") or {}
+        if not isinstance(result, dict):  # not the documented success answer: we can't tell what happened
+            raise AgentAPIError("Unexpected answer from the site", 502, data)
+        return result
 
-    async def withdraw_from_player(
-        self,
-        player_id: str,
-        amount: float,
-        currency_code: str = "USD",
-        currency: str = "USD",
-        comment: str = "bot withdraw",
-        money_status: int = 5,
-    ) -> dict:
-        await self.ensure_token()
-        body = {
-            "amount": amount,
-            "comment": comment,
-            "playerId": str(player_id),
-            "currencyCode": currency_code,
-            "currency": currency,
-            "moneyStatus": money_status,
-        }
-        data = await self._post("global/api/UserApi/withdrawFromPlayer", body)
-        if data.get("result") is False:
-            raise AgentAPIError(self._err_msg(data), raw=data)
-        return data.get("result") or {}
+    async def deposit_to_player(self, player_id: str, amount: float, comment: str = "bot deposit") -> dict:
+        return await self._move_money("global/api/UserApi/depositToPlayer", player_id, abs(amount), comment)
+
+    async def withdraw_from_player(self, player_id: str, amount: float, comment: str = "bot withdraw") -> dict:
+        # The API wants a NEGATIVE amount here.
+        return await self._move_money("global/api/UserApi/withdrawFromPlayer", player_id, -abs(amount), comment)
 
     async def get_agent_wallets(self) -> list[dict]:
-        await self.ensure_token()
         data = await self._post("global/api/UserApi/getAgentAllWallets", {})
         result = data.get("result")
         return result if isinstance(result, list) else []

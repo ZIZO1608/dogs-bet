@@ -20,6 +20,8 @@ Wolf-style deposit / account bot for the Dogs Bet platform.
 - Ledger-based wallet (safe, no double credits)
 - Wallet history, and a confirm step before every withdrawal
 - Gift codes with one-tap links (`t.me/<bot>?start=gift_CODE`)
+- Site ⇄ bot transfers through the Agent API, with an admin check when the site does not confirm
+- Daily report, daily database backup, and reminders for requests that wait too long
 - Referral rewards: % of a friend's first top-up, with a cap (off until an admin sets it)
 - Admin panel: approve/reject deposits & withdrawals, stats, gift codes, offers text, referral reward,
   broadcast, SYP rate, payment methods (details, QR, minimum)
@@ -74,7 +76,25 @@ docker compose up -d --build
 | `REQUIRED_CHANNELS` | Leave empty for now |
 | `PLATFORM_WEBSITE` | Optional link |
 | `DATABASE_URL` | Auto-set in Docker |
-| `AGENT_API_*` | Optional, for real platform later |
+| `AGENT_API_BASE_URL`, `AGENT_USERNAME`, `AGENT_PASSWORD` | Site connection. Test it with `/admin` → Site connection |
+| `REPORT_HOUR` | Local hour (UTC+3) for the daily report and backup. Default 9 |
+| `REMINDER_MINUTES` | Remind admins about requests older than this. Default 15, 0 = off |
+| `BACKUP_TO_TELEGRAM` | `true` also sends the daily backup to every admin. Default false: backups hold site passwords |
+
+## Site connection
+
+- Give the bot **its own agent login**. The site allows one active login per agent, so another app using the same
+  one keeps signing the bot out.
+- The agent needs permission for `registerPlayer`, `getPlayersForCurrentAgent`, `depositToPlayer`,
+  `withdrawFromPlayer`, `getPlayerBalanceById` and `getAgentAllWallets`.
+- Only USD wallets are used.
+- Accounts created before the API was connected have no player ID. Link them from `/admin` → Find user.
+
+## Backups
+
+The last 7 daily copies are in `/bot/data/backups`. They are on the same volume as the live database, so download one
+regularly with `/admin` → Send me a backup. To restore: stop the bot, unzip the file over `/bot/data/dogs_bet.db`,
+delete `dogs_bet.db-wal` and `dogs_bet.db-shm`, and start it again.
 
 ## Project layout
 
@@ -92,4 +112,4 @@ app/
 
 1. Fill payment method details from `/admin`
 2. Create gift codes from `/admin` → Gift codes
-3. When ready: connect Agent API for real player registration & site balance
+3. Connect the Agent API and check it with `/admin` → Site connection

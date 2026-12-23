@@ -69,6 +69,10 @@ def wallet_kb(lang: str) -> InlineKeyboardMarkup:
                 InlineKeyboardButton(text=t(lang, "m_withdraw"), callback_data="wd:open", style="danger"),
             ],
             [
+                InlineKeyboardButton(text=t(lang, "btn_to_bot"), callback_data="tr:in"),
+                InlineKeyboardButton(text=t(lang, "btn_to_site"), callback_data="tr:out"),
+            ],
+            [
                 InlineKeyboardButton(text=t(lang, "btn_history"), callback_data="acc:history"),
                 InlineKeyboardButton(text=t(lang, "btn_topups"), callback_data="acc:deps"),
             ],

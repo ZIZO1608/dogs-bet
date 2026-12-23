@@ -32,6 +32,14 @@ class Settings(BaseSettings):
     agent_username: str = ""
     agent_password: str = ""
 
+    # Automatic jobs
+    utc_offset_hours: int = 3  # Syria. Used for "today" in the daily report and for report_hour
+    report_hour: int = 9  # local hour for the daily report and backup
+    reminder_minutes: int = 15  # remind admins about requests waiting longer than this (0 = off)
+    backup_dir: str = "./data/backups"
+    # Backups hold site passwords and all user data, so they only leave the server if you turn this on.
+    backup_to_telegram: bool = False
+
     # Points / display currency name shown to users (like NPS in Wolf)
     points_name: str = "USD"
     points_rate: float = 1.0  # how many points = 1 USD (for display)
