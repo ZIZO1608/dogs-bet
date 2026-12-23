@@ -47,7 +47,8 @@ def withdrawal_card(wd: Withdrawal, user: User) -> tuple[str, InlineKeyboardMark
     text = (
         f"💸 <b>Withdrawal #{wd.id}</b>\n"
         f"👤 {who(user)}\n"
-        f"💵 Amount: <b>{fmt_usd(wd.amount_cents)}</b> (already held from their wallet)\n"
+        f"💵 Send: <b>{fmt_usd(wd.amount_cents - wd.fee_cents)}</b>\n"
+        f"🧾 Held from their wallet: {fmt_usd(wd.amount_cents)} (fee {fmt_usd(wd.fee_cents)})\n"
         f"💳 Method: {escape(wd.method_code)}\n"
         f"📥 To: <code>{escape(wd.destination)}</code>\n"
         f"🕒 {wd.created_at:%Y-%m-%d %H:%M} UTC"

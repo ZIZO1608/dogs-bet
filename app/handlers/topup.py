@@ -8,12 +8,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.cards import deposit_card, fmt_amount
 from app.i18n import both, menu_texts, t
-from app.keyboards import cancel_kb, methods_kb
+from app.keyboards import cancel_kb, limits_text, methods_kb
 from app.models import PaymentMethod, User
-from app.money import fmt_usd, parse_positive_int
+from app.money import fmt_usd, parse_positive_int, to_cents
 from app.notify import notify_admins
 from app.services import deposits
 from app.services.errors import StoreError
+from app.services.limits import get_limits
 from app.services.settings_store import get_syp_rate
 from app.services.wallet import get_balance
 from app.states import TopupFlow
@@ -105,6 +106,10 @@ async def got_amount(message: Message, session: AsyncSession, lang: str, state: 
         return
     if amount < method.min_amount:
         await message.answer(t(lang, "err_below_min"))
+        return
+    limits = await get_limits(session)
+    if not limits.deposit_ok(to_cents(amount, method.currency, await get_syp_rate(session))):
+        await message.answer(limits_text(lang, limits.min_deposit, limits.max_deposit))
         return
     await state.update_data(amount=amount)
     await state.set_state(TopupFlow.txn_ref)

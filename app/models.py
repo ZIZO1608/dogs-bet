@@ -154,6 +154,8 @@ class Withdrawal(Base):
     user_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.id"), index=True)
     amount_cents: Mapped[int] = mapped_column(Integer)
     method_code: Mapped[str] = mapped_column(String(32))  # shamcash, crypto, etc.
+    # Part of amount_cents kept as the fee. The user receives amount_cents - fee_cents.
+    fee_cents: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     destination: Mapped[str] = mapped_column(String(256))  # wallet address / account number
     status: Mapped[str] = mapped_column(String(16), default=Status.PENDING)
     admin_note: Mapped[str | None] = mapped_column(Text)
@@ -226,6 +228,16 @@ class LedgerEntry(Base):
     ref_id: Mapped[int | None] = mapped_column(Integer)
     note: Mapped[str | None] = mapped_column(Text)
     created_by: Mapped[int | None] = mapped_column(BigInteger)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class PanelCashier(Base):
+    """Web panel login for a cashier. The owner's login comes from OWNER_PASSWORD."""
+    __tablename__ = "panel_cashiers"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    username: Mapped[str] = mapped_column(String(32), unique=True)
+    password_hash: Mapped[str] = mapped_column(String(200))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 

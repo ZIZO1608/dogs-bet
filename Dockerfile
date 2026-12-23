@@ -14,4 +14,6 @@ RUN mkdir -p /bot/data
 # inside the container and every redeploy wipes all balances.
 ENV DATABASE_URL=sqlite+aiosqlite:////bot/data/dogs_bet.db
 
+EXPOSE 8000
+
 CMD ["python", "-m", "app"]

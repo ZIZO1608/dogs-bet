@@ -8,18 +8,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.cards import withdrawal_card
 from app.i18n import both, menu_texts, t
-from app.keyboards import cancel_kb, confirm_kb, methods_kb
+from app.keyboards import cancel_kb, confirm_kb, limits_text, methods_kb
 from app.models import PaymentMethod, User
 from app.money import fmt_usd, parse_positive_int
 from app.notify import notify_admins
 from app.services.errors import InsufficientBalance
+from app.services.limits import get_limits
 from app.services.wallet import get_balance
 from app.services.withdrawals import create_withdrawal
 from app.states import WithdrawFlow
 
 router = Router(name="withdraw")
-
-MIN_WITHDRAW_CENTS = 500  # $5 minimum
 
 
 async def _show_methods(message: Message, session: AsyncSession, user: User, lang: str) -> None:
@@ -34,7 +33,7 @@ async def _show_methods(message: Message, session: AsyncSession, user: User, lan
         await message.answer(t(lang, "withdraw_empty"))
         return
     await message.answer(
-        t(lang, "withdraw_title", balance=fmt_usd(balance), min=fmt_usd(MIN_WITHDRAW_CENTS)),
+        t(lang, "withdraw_title", balance=fmt_usd(balance), min=fmt_usd((await get_limits(session)).min_withdraw)),
         reply_markup=methods_kb(methods, lang, prefix="wd"),
     )
 
@@ -83,14 +82,15 @@ async def got_wd_amount(message: Message, session: AsyncSession, user: User, lan
         await message.answer(t(lang, "amount_invalid"))
         return
     cents = amount * 100
-    if cents < MIN_WITHDRAW_CENTS:
-        await message.answer(t(lang, "err_below_min"))
+    limits = await get_limits(session)
+    if not limits.withdraw_ok(cents):
+        await message.answer(limits_text(lang, limits.min_withdraw, limits.max_withdraw))
         return
     balance = await get_balance(session, user.id)
     if balance < cents:
         await message.answer(t(lang, "withdraw_insufficient"))
         return
-    await state.update_data(amount_cents=cents)
+    await state.update_data(amount_cents=cents, fee_cents=limits.fee(cents))
     await state.set_state(WithdrawFlow.destination)
     await message.answer(t(lang, "withdraw_ask_dest"), reply_markup=cancel_kb(lang, "wd:cancel"))
 
@@ -108,6 +108,8 @@ async def got_wd_dest(message: Message, lang: str, state: FSMContext):
             lang,
             "withdraw_confirm",
             amount=fmt_usd(data["amount_cents"]),
+            fee=fmt_usd(data["fee_cents"]),
+            net=fmt_usd(data["amount_cents"] - data["fee_cents"]),
             method=escape(data["method_name"]),
             dest=escape(dest),
         ),
@@ -127,6 +129,7 @@ async def confirm_withdraw(cb: CallbackQuery, session: AsyncSession, user: User,
             amount_cents=data["amount_cents"],
             method_code=data["method_code"],
             destination=data["destination"],
+            fee_cents=data["fee_cents"],  # the fee the user saw and confirmed
         )
     except InsufficientBalance:
         await cb.message.edit_text(t(lang, "withdraw_insufficient"))

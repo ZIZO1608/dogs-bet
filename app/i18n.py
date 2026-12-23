@@ -142,7 +142,7 @@ TEXTS: dict[str, dict[str, str]] = {
         "btn_share": "📤 شارك مع أصدقائك",
         "deposit_approved_site": "✅ تمت الموافقة على الشحن <b>#{id}</b>\nيتم تحويل <b>{credited}</b> إلى حسابك على الموقع 🏟\nرصيد البوت: <b>{balance}</b>",
         "dest_invalid": "⚠️ العنوان غير صحيح. أرسل عنوان المحفظة أو رقم الحساب كاملاً.",
-        "withdraw_confirm": "🔎 <b>تأكد قبل الإرسال</b>\n\n💵 المبلغ: <b>{amount}</b>\n💳 الطريقة: {method}\n📥 إلى: <code>{dest}</code>\n\nهل البيانات صحيحة؟",
+        "withdraw_confirm": "🔎 <b>تأكد قبل الإرسال</b>\n\n💵 المبلغ: <b>{amount}</b>\n🧾 الرسوم: {fee}\n📬 تستلم: <b>{net}</b>\n💳 الطريقة: {method}\n📥 إلى: <code>{dest}</code>\n\nهل البيانات صحيحة؟",
         "referral_terms": "🎁 تربح <b>{percent}%</b> من أول شحن لكل صديق (حتى {cap}).",
         "referral_reward": "🎉 صديقك شحن لأول مرة!\nأُضيف <b>{amount}</b> إلى رصيدك.",
         "referral_share": "🐶 انضم إلي في {store}",
@@ -170,6 +170,7 @@ TEXTS: dict[str, dict[str, str]] = {
         "tr_settled_yes": "✅ تم تأكيد التحويل <b>#{id}</b> بمبلغ {amount}.\n💳 رصيد البوت: <b>{balance}</b>",
         "tr_settled_no": "❌ التحويل <b>#{id}</b> لم يتم.\n💳 رصيد البوت: <b>{balance}</b>",
 
+        "err_limits": "⚠️ المبلغ خارج الحدود. الأدنى: {min} · الأعلى: {max}",
         "btn_confirm": "✅ تأكيد",
         "btn_cancel": "❌ إلغاء",
         "btn_back": "🔙 رجوع",
@@ -318,7 +319,7 @@ TEXTS: dict[str, dict[str, str]] = {
         "btn_share": "📤 Share with friends",
         "deposit_approved_site": "✅ Top-up <b>#{id}</b> approved\n<b>{credited}</b> is going to your site account 🏟\nBot balance: <b>{balance}</b>",
         "dest_invalid": "⚠️ That doesn't look right. Send the full wallet address or account number.",
-        "withdraw_confirm": "🔎 <b>Check before sending</b>\n\n💵 Amount: <b>{amount}</b>\n💳 Method: {method}\n📥 To: <code>{dest}</code>\n\nIs this correct?",
+        "withdraw_confirm": "🔎 <b>Check before sending</b>\n\n💵 Amount: <b>{amount}</b>\n🧾 Fee: {fee}\n📬 You receive: <b>{net}</b>\n💳 Method: {method}\n📥 To: <code>{dest}</code>\n\nIs this correct?",
         "referral_terms": "🎁 You earn <b>{percent}%</b> of each friend's first top-up (up to {cap}).",
         "referral_reward": "🎉 Your friend made their first top-up!\n<b>{amount}</b> was added to your balance.",
         "referral_share": "🐶 Join me on {store}",
@@ -344,6 +345,7 @@ TEXTS: dict[str, dict[str, str]] = {
         "tr_settled_yes": "✅ Transfer <b>#{id}</b> of {amount} is confirmed.\n💳 Bot balance: <b>{balance}</b>",
         "tr_settled_no": "❌ Transfer <b>#{id}</b> did not go through.\n💳 Bot balance: <b>{balance}</b>",
 
+        "err_limits": "⚠️ That amount is outside the limits. Minimum: {min} · Maximum: {max}",
         "btn_confirm": "✅ Confirm",
         "btn_cancel": "❌ Cancel",
         "btn_back": "🔙 Back",

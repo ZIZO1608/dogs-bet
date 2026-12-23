@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}الأسعار{% endblock %}
+{% macro field(name, label, hint='') %}<label>{{ label }}<input name="{{ name }}" value="{{ v[name] }}" inputmode="decimal" dir="ltr" required>{% if hint %}<span class="dim">{{ hint }}</span>{% endif %}</label>{% endmacro %}
+{% block body %}
+<h1>الأسعار والحدود</h1>
+<p class="dim">أي تغيير بيشتغل بالبوت فوراً، وبيوصل إشعار للإدارة على تلغرام.</p>
+<form method="post">
+  <input type="hidden" name="csrf" value="{{ me.csrf }}">
+  <div class="card"><h2>💱 سعر الدولار</h2>
+    {{ field('syp_rate', 'كم ليرة سورية مقابل 1 دولار', 'السعر بيتحدث تلقائياً، فالتعديل اليدوي مؤقت.' if auto_rate else '') }}
+  </div>
+  <div class="card"><h2>💳 الشحن (بالدولار)</h2><div class="pair">
+    {{ field('min_deposit', 'أدنى شحن', 'مع الحد الأدنى الخاص بكل طريقة دفع') }}
+    {{ field('max_deposit', 'أعلى شحن', '0 = بدون حد') }}
+  </div></div>
+  <div class="card"><h2>💸 السحب (بالدولار)</h2><div class="pair">
+    {{ field('min_withdraw', 'أدنى سحب') }}
+    {{ field('max_withdraw', 'أعلى سحب', '0 = بدون حد') }}
+    {{ field('withdraw_fee_percent', 'رسوم السحب %', 'مثال: مع 10%، اللي بيسحب 100$ بيستلم 90$') }}
+  </div></div>
+  <button>حفظ</button>
+</form>
+{% endblock %}

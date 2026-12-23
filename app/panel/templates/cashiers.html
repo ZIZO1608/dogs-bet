@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}الكاشير{% endblock %}
+{% block body %}
+<h1>الكاشير</h1>
+<p class="dim">الكاشير بيشوف صفحة الأسعار بس: سعر الدولار، الحدود، ورسوم السحب.</p>
+<div class="card scroll"><table>
+  <tr><th>الاسم</th><th>أُضيف</th><th></th></tr>
+  {% for c in rows %}
+  <tr><td><bdi>{{ c.username }}</bdi></td><td>{{ c.created_at.strftime('%Y-%m-%d') }}</td>
+    <td><form method="post" action="/cashiers/{{ c.username }}/delete"><input type="hidden" name="csrf" value="{{ me.csrf }}"><button class="danger">حذف</button></form></td></tr>
+  {% else %}<tr><td colspan="3">ما في كاشير بعد.</td></tr>{% endfor %}
+</table></div>
+<form method="post" class="card"><h2>إضافة كاشير</h2>
+  <input type="hidden" name="csrf" value="{{ me.csrf }}">
+  <div class="pair">
+    <label>اسم المستخدم<input name="username" autocomplete="off" autocapitalize="none" dir="ltr" required></label>
+    <label>كلمة المرور<input name="password" type="password" autocomplete="new-password" minlength="{{ min_password }}" dir="ltr" required><span class="dim">{{ min_password }} خانات على الأقل. احفظها، ما بتنعرض مرة ثانية.</span></label>
+  </div>
+  <button>إضافة</button>
+</form>
+{% endblock %}

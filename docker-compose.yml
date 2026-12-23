@@ -2,6 +2,8 @@ services:
   bot:
     build: .
     restart: unless-stopped
+    expose:
+      - "8000"
     environment:
       BOT_TOKEN: ${BOT_TOKEN}
       ADMIN_IDS: ${ADMIN_IDS}
@@ -15,6 +17,7 @@ services:
       AGENT_API_BASE_URL: ${AGENT_API_BASE_URL:-}
       AGENT_USERNAME: ${AGENT_USERNAME:-}
       AGENT_PASSWORD: ${AGENT_PASSWORD:-}
+      OWNER_PASSWORD: ${OWNER_PASSWORD:-}
       REPORT_HOUR: ${REPORT_HOUR:-9}
       REMINDER_MINUTES: ${REMINDER_MINUTES:-15}
       BACKUP_TO_TELEGRAM: ${BACKUP_TO_TELEGRAM:-false}

@@ -4,6 +4,11 @@ from aiogram.utils.keyboard import InlineKeyboardBuilder
 from app.config import settings
 from app.i18n import t
 from app.models import PaymentMethod
+from app.money import fmt_usd
+
+
+def limits_text(lang: str, minimum: int, maximum: int) -> str:
+    return t(lang, "err_limits", min=fmt_usd(minimum), max=fmt_usd(maximum) if maximum else "∞")
 
 
 def lang_kb() -> InlineKeyboardMarkup:

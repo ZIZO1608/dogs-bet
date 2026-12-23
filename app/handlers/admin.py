@@ -130,7 +130,7 @@ async def stats(cb: CallbackQuery, session: AsyncSession):
         select(func.sum(Deposit.credited_cents)).where(Deposit.status == Status.APPROVED, Deposit.decided_at >= today)
     )
     dep_all = await scalar(select(func.sum(Deposit.credited_cents)).where(Deposit.status == Status.APPROVED))
-    paid = select(func.sum(Withdrawal.amount_cents)).where(Withdrawal.status == Status.COMPLETED)
+    paid = select(func.sum(Withdrawal.amount_cents - Withdrawal.fee_cents)).where(Withdrawal.status == Status.COMPLETED)
     wd_today = await scalar(paid.where(Withdrawal.decided_at >= today))
     wd_all = await scalar(paid)
     bonus_all = await scalar(
@@ -888,7 +888,7 @@ async def approve_withdrawal(cb: CallbackQuery, session: AsyncSession, bot: Bot)
     await cb.answer("✅")
     await _stamp(cb.message, f"✅ Paid out by {_admin_name(cb)}")
     user = await session.get(User, wd.user_id)
-    await notify_user(bot, wd.user_id, t(user.lang, "withdraw_approved", id=wd.id, amount=fmt_usd(wd.amount_cents)))
+    await notify_user(bot, wd.user_id, t(user.lang, "withdraw_approved", id=wd.id, amount=fmt_usd(wd.amount_cents - wd.fee_cents)))
 
 
 @router.callback_query(F.data.startswith("admin:wd:no:"))
