@@ -49,6 +49,9 @@ class LedgerKind(StrEnum):
     ADJUST = "adjust"
     GIFT = "gift"  # ref_id = gift_redemptions.id (NOT gift_codes.id)
     REFERRAL = "referral"
+    SITE_IN = "site_in"  # ref_id = site_transfers.id — site account -> bot wallet
+    SITE_OUT = "site_out"  # ref_id = site_transfers.id — bot wallet -> site account
+    SITE_OUT_BACK = "site_out_back"  # ref_id = site_transfers.id — the site refused, money returned
     TO_SITE = "to_site"  # ref_id = deposits.id — money moved from bot wallet to the site account
 
 
@@ -159,6 +162,28 @@ class Withdrawal(Base):
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     user: Mapped[User] = relationship()
+
+
+class SiteTransfer(Base):
+    """A user-made move between the bot wallet and their site account. PENDING = the site has not confirmed it."""
+    __tablename__ = "site_transfers"
+    __table_args__ = (
+        CheckConstraint("amount_cents > 0", name="ck_site_transfer_positive"),
+        Index("ix_site_transfers_status_created", "status", "created_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.id"), index=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey("platform_accounts.id"))
+    to_bot: Mapped[bool] = mapped_column(Boolean)  # True: site -> bot, False: bot -> site
+    amount_cents: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(16), default=Status.PENDING)
+    decided_by: Mapped[int | None] = mapped_column(BigInteger)  # admin, when it had to be settled by hand
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    user: Mapped[User] = relationship()
+    account: Mapped[PlatformAccount] = relationship()
 
 
 class GiftCode(Base):

@@ -1,6 +1,9 @@
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 
+MAX_AMOUNT = 1_000_000_000  # fits a 32-bit column; anything larger is a typo
+
+
 def fmt_usd(cents: int) -> str:
     sign = "-" if cents < 0 else ""
     cents = abs(cents)
@@ -44,7 +47,7 @@ def parse_positive_int(text: str) -> int | None:
     cleaned = text.strip().replace(",", "").replace(" ", "")
     # Accept Arabic-Indic digits too.
     cleaned = cleaned.translate(str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789"))
-    if not cleaned.isdigit():
+    if not (cleaned.isascii() and cleaned.isdigit()):
         return None
     value = int(cleaned)
-    return value if value > 0 else None
+    return value if 0 < value <= MAX_AMOUNT else None

@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 import pytest_asyncio
 from aiogram import Bot
 from aiogram.client.session.base import BaseSession
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.methods import (
     AnswerCallbackQuery,
     CopyMessage,
@@ -14,6 +15,7 @@ from aiogram.methods import (
     EditMessageText,
     GetChatMember,
     GetMe,
+    SendDocument,
     SendMessage,
     SendPhoto,
     SetMyCommands,
@@ -24,7 +26,7 @@ from sqlalchemy import select
 
 from app.__main__ import build_dispatcher
 from app.db import create_tables, make_engine, make_sessionmaker
-from app.handlers import account, admin, fallback, menu, start, topup, withdraw
+from app.handlers import account, admin, admin_growth, admin_site, fallback, menu, start, topup, transfer, withdraw
 from app.i18n import t
 from app.models import GiftCode, PaymentMethod, PlatformAccount
 from app.models import User as DbUser
@@ -50,7 +52,9 @@ class FakeTelegram(BaseSession):
     async def make_request(self, bot, method, timeout=None):
         self.calls.append(method)
         now = datetime.now(timezone.utc)
-        if isinstance(method, (SendMessage, SendPhoto)):
+        if isinstance(method, SendPhoto) and str(method.photo).startswith("DOC"):
+            raise TelegramBadRequest(method=method, message="can't use file of type Document as Photo")
+        if isinstance(method, (SendMessage, SendPhoto, SendDocument)):
             return Message(
                 message_id=next(_ids),
                 date=now,
@@ -78,6 +82,9 @@ class FakeTelegram(BaseSession):
             if getattr(c, "chat_id", None) == chat_id and isinstance(c, (SendMessage, EditMessageText, SendPhoto)):
                 return getattr(c, "text", None) or getattr(c, "caption", "")
         return ""
+
+    def all_text(self, chat_id: int) -> str:
+        return "\n".join(getattr(c, "text", None) or getattr(c, "caption", None) or "" for c in self.sent_to(chat_id))
 
     def buttons(self, chat_id: int) -> list[tuple[str, str]]:
         """(text, callback_data) of the last inline keyboard sent to chat_id."""
@@ -124,7 +131,7 @@ async def env(tmp_path):
     fake = FakeTelegram()
     bot = Bot("42:TEST", session=fake)
     # Routers are module singletons; detach them so each test can build a fresh dispatcher.
-    for module in (account, admin, fallback, menu, start, topup, withdraw):
+    for module in (account, admin, admin_growth, admin_site, fallback, menu, start, topup, transfer, withdraw):
         module.router._parent_router = None
     dp = build_dispatcher(sm)
 
@@ -229,6 +236,10 @@ async def test_onboarding_topup_and_withdraw_flow(env):
     await feed(cb(USER_ID, find(fake.buttons(USER_ID), "ShamCash")))
     await feed(msg(USER_ID, "5"))
     await feed(msg(USER_ID, "0999123456"))
+    assert "Is this correct" in fake.last_text(USER_ID)
+    assert await _balance(sm) == 1000  # nothing is held before the confirm
+    await feed(cb(USER_ID, "wd:confirm"))
+    await feed(cb(USER_ID, "wd:confirm"))  # double tap: only one request
     assert "Withdrawal request" in fake.last_text(USER_ID)
     assert await _balance(sm) == 500
     await feed(cb(ADMIN_ID, find(fake.buttons(ADMIN_ID), "Reject")))
@@ -272,12 +283,13 @@ async def test_menu_press_cancels_half_finished_step(env):
     # A real username works (Agent API not configured → local account)
     await feed(msg(USER_ID, M("m_create_account")))
     await feed(msg(USER_ID, "dog123"))
-    assert "Account created" in fake.last_text(USER_ID)
+    assert "Account created" in fake.all_text(USER_ID)
+    fake.calls.clear()
 
     # "Generate for me" no longer crashes
     await feed(msg(USER_ID, M("m_create_account")))
     await feed(cb(USER_ID, "create:gen"))
-    assert "Account created" in fake.last_text(USER_ID)
+    assert "Account created" in fake.all_text(USER_ID)
     async with sm() as s:
         assert len(list(await s.scalars(select(PlatformAccount)))) == 2
 

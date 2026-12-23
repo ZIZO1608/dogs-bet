@@ -3,8 +3,9 @@
 The rule: one dollar lives in ONE place. If we credit the site, we debit the bot wallet
 by the same amount (ledger kind TO_SITE, ref_id = deposit id). The debit is written
 BEFORE calling the site, so the user can't withdraw that money from the bot while the
-call is in flight. If the site call fails, the debit is removed and the money stays in
-the bot wallet.
+call is in flight. If the site clearly refuses, the debit is removed and the money stays in
+the bot wallet. If we can't tell (timeout, dropped connection, 5xx), the site may already have
+credited the player, so the debit stays and an admin is told to check.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Deposit, LedgerEntry, LedgerKind, PlatformAccount
+from app.services.agent_api import definitely_failed
 from app.services.wallet import get_balance, lock_user
 
 log = logging.getLogger(__name__)
@@ -67,12 +69,16 @@ async def push_deposit_to_site(session: AsyncSession, deposit: Deposit, api: Any
         await api.deposit_to_player(
             player_id=player_id,
             amount=amount,
-            currency_code="USD",
-            currency="USD",
             comment=f"bot top-up #{deposit.id}",
         )
-    except Exception as exc:  # undo the hold — money stays in the bot wallet
+    except Exception as exc:
         log.warning("Site deposit failed for top-up #%s", deposit.id, exc_info=True)
+        if not definitely_failed(exc):
+            return (
+                f"⚠️ SITE DID NOT CONFIRM {amount:.2f} USD for {acc.username} (player {player_id}). "
+                "Check the site: if it was NOT credited, give it back with ± Adjust balance"
+            )
+        # Undo the hold — money stays in the bot wallet.
         await session.execute(
             delete(LedgerEntry).where(LedgerEntry.kind == LedgerKind.TO_SITE, LedgerEntry.ref_id == deposit.id)
         )

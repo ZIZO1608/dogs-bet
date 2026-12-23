@@ -15,6 +15,9 @@ services:
       AGENT_API_BASE_URL: ${AGENT_API_BASE_URL:-}
       AGENT_USERNAME: ${AGENT_USERNAME:-}
       AGENT_PASSWORD: ${AGENT_PASSWORD:-}
+      REPORT_HOUR: ${REPORT_HOUR:-9}
+      REMINDER_MINUTES: ${REMINDER_MINUTES:-15}
+      BACKUP_TO_TELEGRAM: ${BACKUP_TO_TELEGRAM:-false}
       DATABASE_URL: sqlite+aiosqlite:///./data/dogs_bet.db
     volumes:
       - bot_data:/bot/data

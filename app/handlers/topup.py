@@ -30,9 +30,8 @@ async def _methods_view(session: AsyncSession, lang: str, balance: int) -> tuple
     methods = list(rows)
     if not methods:
         return t(lang, "topup_empty"), None
-    min_amount = min((m.min_amount for m in methods), default=1)
     return (
-        t(lang, "topup_title", balance=fmt_usd(balance), min=fmt_amount(min_amount, methods[0].currency)),
+        t(lang, "topup_title", balance=fmt_usd(balance)),
         methods_kb(methods, lang, prefix="top"),
     )
 
@@ -57,14 +56,17 @@ async def topup_home(cb: CallbackQuery, session: AsyncSession, user: User, lang:
 @router.callback_query(F.data == "top:cancel")
 async def topup_cancel(cb: CallbackQuery, state: FSMContext, lang: str):
     await state.clear()
-    await cb.message.edit_text(t(lang, "cancelled"))
+    if cb.message.caption is not None:  # QR photo: there is no text to edit
+        await cb.message.edit_caption(caption=t(lang, "cancelled"))
+    else:
+        await cb.message.edit_text(t(lang, "cancelled"))
     await cb.answer()
 
 
 @router.callback_query(F.data.startswith("top:m:"))
 async def pick_method(cb: CallbackQuery, session: AsyncSession, lang: str, state: FSMContext):
     method = await session.get(PaymentMethod, int(cb.data.rsplit(":", 1)[1]))
-    if method is None or not method.is_active:
+    if method is None or not method.is_active or not method.for_deposit:
         await cb.answer(t(lang, "err_not_available"), show_alert=True)
         return
     await state.set_state(TopupFlow.amount)
@@ -73,14 +75,18 @@ async def pick_method(cb: CallbackQuery, session: AsyncSession, lang: str, state
         lang,
         "topup_details",
         method=escape(method.name(lang)),
-        details=method.details(lang) or "—",
+        details=escape(method.details(lang)) or "—",
         min=fmt_amount(method.min_amount, method.currency),
         currency=method.currency,
     )
     # If method has a QR, send it first
     if method.qr_file_id:
-        await cb.message.answer_photo(method.qr_file_id, caption=text, reply_markup=cancel_kb(lang, "top:cancel"))
-        await cb.message.delete()
+        if len(text) <= 1024:  # Telegram's caption limit
+            await cb.message.answer_photo(method.qr_file_id, caption=text, reply_markup=cancel_kb(lang, "top:cancel"))
+        else:
+            await cb.message.answer_photo(method.qr_file_id)
+            await cb.message.answer(text, reply_markup=cancel_kb(lang, "top:cancel"))
+        await cb.message.edit_reply_markup(reply_markup=None)
     else:
         await cb.message.edit_text(text, reply_markup=cancel_kb(lang, "top:cancel"))
     await cb.answer()

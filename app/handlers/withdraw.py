@@ -3,16 +3,18 @@ from html import escape
 from aiogram import Bot, F, Router
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message
-from sqlalchemy import select, update
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.cards import withdrawal_card
 from app.i18n import both, menu_texts, t
-from app.keyboards import cancel_kb, methods_kb
-from app.models import LedgerEntry, LedgerKind, PaymentMethod, Status, User, Withdrawal, utcnow
+from app.keyboards import cancel_kb, confirm_kb, methods_kb
+from app.models import PaymentMethod, User
 from app.money import fmt_usd, parse_positive_int
 from app.notify import notify_admins
-from app.services.errors import AlreadyDecided, InsufficientBalance, StoreError
-from app.services.wallet import get_balance, lock_user
+from app.services.errors import InsufficientBalance
+from app.services.wallet import get_balance
+from app.services.withdrawals import create_withdrawal
 from app.states import WithdrawFlow
 
 router = Router(name="withdraw")
@@ -20,9 +22,7 @@ router = Router(name="withdraw")
 MIN_WITHDRAW_CENTS = 500  # $5 minimum
 
 
-@router.message(F.text.in_(both("m_withdraw")))
-async def open_withdraw(message: Message, session: AsyncSession, user: User, lang: str, state: FSMContext):
-    await state.clear()
+async def _show_methods(message: Message, session: AsyncSession, user: User, lang: str) -> None:
     balance = await get_balance(session, user.id)
     rows = await session.scalars(
         select(PaymentMethod)
@@ -39,14 +39,20 @@ async def open_withdraw(message: Message, session: AsyncSession, user: User, lan
     )
 
 
-@router.callback_query(F.data == "wd:home")
-async def wd_home(cb: CallbackQuery, state: FSMContext, lang: str):
+@router.message(F.text.in_(both("m_withdraw")))
+async def open_withdraw(message: Message, session: AsyncSession, user: User, lang: str, state: FSMContext):
     await state.clear()
-    await cb.message.edit_text(t(lang, "cancelled"))
+    await _show_methods(message, session, user, lang)
+
+
+@router.callback_query(F.data == "wd:open")
+async def open_withdraw_button(cb: CallbackQuery, session: AsyncSession, user: User, lang: str, state: FSMContext):
+    await state.clear()
+    await _show_methods(cb.message, session, user, lang)
     await cb.answer()
 
 
-@router.callback_query(F.data == "wd:cancel")
+@router.callback_query(F.data.in_({"wd:home", "wd:cancel"}))
 async def wd_cancel(cb: CallbackQuery, state: FSMContext, lang: str):
     await state.clear()
     await cb.message.edit_text(t(lang, "cancelled"))
@@ -90,61 +96,41 @@ async def got_wd_amount(message: Message, session: AsyncSession, user: User, lan
 
 
 @router.message(WithdrawFlow.destination, F.text, ~F.text.in_(menu_texts()))
-async def got_wd_dest(message: Message, session: AsyncSession, user: User, lang: str, state: FSMContext, bot: Bot):
+async def got_wd_dest(message: Message, lang: str, state: FSMContext):
     dest = (message.text or "").strip()
     if len(dest) < 5 or len(dest) > 256:
-        await message.answer(t(lang, "amount_invalid"))
+        await message.answer(t(lang, "dest_invalid"))
         return
-    data = await state.get_data()
-    await state.clear()
-    cents = data["amount_cents"]
-
-    await lock_user(session, user.id)
-    balance = await get_balance(session, user.id)
-    if balance < cents:
-        await session.rollback()
-        await message.answer(t(lang, "withdraw_insufficient"))
-        return
-
-    wd = Withdrawal(
-        user_id=user.id,
-        amount_cents=cents,
-        method_code=data["method_code"],
-        destination=dest,
-    )
-    session.add(wd)
-    await session.flush()
-
-    # Hold the money immediately (debit ledger)
-    session.add(
-        LedgerEntry(
-            user_id=user.id,
-            amount_cents=-cents,
-            kind=LedgerKind.WITHDRAW,
-            ref_id=wd.id,
-            note=f"Withdraw to {dest[:40]}",
-        )
-    )
-    await session.commit()
-
+    data = await state.update_data(destination=dest)
+    await state.set_state(WithdrawFlow.confirm)
     await message.answer(
-        t(lang, "withdraw_created", id=wd.id, amount=fmt_usd(cents))
+        t(
+            lang,
+            "withdraw_confirm",
+            amount=fmt_usd(data["amount_cents"]),
+            method=escape(data["method_name"]),
+            dest=escape(dest),
+        ),
+        reply_markup=confirm_kb(lang, "wd:confirm", "wd:cancel"),
     )
 
-    # Notify admins
-    text = (
-        f"💸 <b>Withdrawal #{wd.id}</b>\n"
-        f"User: {escape(user.full_name or '')} (@{user.username or '—'})\n"
-        f"ID: <code>{user.id}</code>\n"
-        f"Amount: {fmt_usd(cents)}\n"
-        f"Method: {escape(data.get('method_name', data['method_code']))}\n"
-        f"To: <code>{escape(dest)}</code>"
-    )
-    from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
-    kb = InlineKeyboardMarkup(inline_keyboard=[
-        [
-            InlineKeyboardButton(text="✅ Approve", callback_data=f"admin:wd:ok:{wd.id}"),
-            InlineKeyboardButton(text="❌ Reject", callback_data=f"admin:wd:no:{wd.id}"),
-        ]
-    ])
+
+@router.callback_query(WithdrawFlow.confirm, F.data == "wd:confirm")
+async def confirm_withdraw(cb: CallbackQuery, session: AsyncSession, user: User, lang: str, state: FSMContext, bot: Bot):
+    data = await state.get_data()
+    await state.clear()  # a second tap finds no state, so it can't create a second request
+    await cb.answer()
+    try:
+        wd = await create_withdrawal(
+            session,
+            user_id=user.id,
+            amount_cents=data["amount_cents"],
+            method_code=data["method_code"],
+            destination=data["destination"],
+        )
+    except InsufficientBalance:
+        await cb.message.edit_text(t(lang, "withdraw_insufficient"))
+        return
+    await cb.message.edit_text(t(lang, "withdraw_created", id=wd.id, amount=fmt_usd(wd.amount_cents)))
+    text, kb = withdrawal_card(wd, user)
     await notify_admins(bot, text, kb)

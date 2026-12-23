@@ -11,6 +11,12 @@ class WithdrawFlow(StatesGroup):
     method = State()
     amount = State()
     destination = State()
+    confirm = State()
+
+
+class TransferFlow(StatesGroup):
+    amount = State()
+    confirm = State()
 
 
 class CreateAccountFlow(StatesGroup):
@@ -30,6 +36,10 @@ class AdminFlow(StatesGroup):
     broadcast = State()
     syp_rate = State()
     method_details = State()
+    method_qr = State()
+    method_min = State()
+    offers = State()
+    referral_terms = State()
     gift_create = State()
     new_game = State()
     new_package = State()

@@ -6,7 +6,7 @@ import urllib.request
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
-from aiogram.fsm.storage.memory import MemoryStorage
+from aiogram.fsm.storage.memory import MemoryStorage, SimpleEventIsolation
 from aiogram.types import BotCommand, ErrorEvent
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -16,6 +16,7 @@ from app.handlers import build_router
 from app.i18n import t
 from app.middlewares import DbSessionMiddleware, UserMiddleware
 from app.seed import seed_if_empty
+from app.services.jobs import daily_loop, reminder_loop
 from app.services.settings_store import set_syp_rate
 
 log = logging.getLogger("dogs_bet")
@@ -44,7 +45,10 @@ async def refresh_syp_rate(sessionmaker: async_sessionmaker[AsyncSession]) -> No
 
 
 def build_dispatcher(sessionmaker: async_sessionmaker[AsyncSession]) -> Dispatcher:
-    dp = Dispatcher(storage=MemoryStorage())
+    dp = Dispatcher(
+        storage=MemoryStorage(),
+        events_isolation=SimpleEventIsolation(),  # one update at a time per user: double taps can't race
+    )
     for observer in (dp.message, dp.callback_query):
         observer.outer_middleware(DbSessionMiddleware(sessionmaker))
         observer.outer_middleware(UserMiddleware())
@@ -104,13 +108,17 @@ async def main() -> None:
         pass  # older Bot API / no permission
     dp = build_dispatcher(sessionmaker)
 
-    rate_task = asyncio.create_task(refresh_syp_rate(sessionmaker)) if settings.syp_rate_api_url else None
+    jobs = [asyncio.create_task(daily_loop(bot, sessionmaker, engine))]
+    if settings.reminder_minutes > 0:
+        jobs.append(asyncio.create_task(reminder_loop(bot, sessionmaker)))
+    if settings.syp_rate_api_url:
+        jobs.append(asyncio.create_task(refresh_syp_rate(sessionmaker)))
     log.info("%s is running", settings.store_name)
     try:
         await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
     finally:
-        if rate_task:
-            rate_task.cancel()
+        for job in jobs:
+            job.cancel()
         await bot.session.close()
         await engine.dispose()
 

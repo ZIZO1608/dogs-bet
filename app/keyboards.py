@@ -4,7 +4,6 @@ from aiogram.utils.keyboard import InlineKeyboardBuilder
 from app.config import settings
 from app.i18n import t
 from app.models import PaymentMethod
-from app.money import fmt_usd
 
 
 def lang_kb() -> InlineKeyboardMarkup:
@@ -25,7 +24,7 @@ def channel_url(channel: str) -> str:
 def terms_kb(lang: str) -> InlineKeyboardMarkup:
     kb = InlineKeyboardBuilder()
     accept_key = "btn_accept_join" if settings.required_channels else "btn_accept"
-    kb.button(text=t(lang, accept_key), callback_data="gate:accept")
+    kb.button(text=t(lang, accept_key), callback_data="gate:accept", style="success")
     for ch in settings.required_channels:
         kb.button(text=t(lang, "btn_channel", channel=ch), url=channel_url(ch))
     kb.adjust(1)
@@ -35,11 +34,11 @@ def terms_kb(lang: str) -> InlineKeyboardMarkup:
 def main_menu(lang: str, is_admin: bool) -> ReplyKeyboardMarkup:
     """Branded main menu for Dogs Bet."""
     rows = [
-        [KeyboardButton(text=t(lang, "m_create_account"))],
+        [KeyboardButton(text=t(lang, "m_create_account"), style="primary")],
         [KeyboardButton(text=t(lang, "m_my_accounts"))],
         [
-            KeyboardButton(text=t(lang, "m_topup")),
-            KeyboardButton(text=t(lang, "m_withdraw")),
+            KeyboardButton(text=t(lang, "m_topup"), style="success"),
+            KeyboardButton(text=t(lang, "m_withdraw"), style="danger"),
         ],
         [KeyboardButton(text=t(lang, "m_balances"))],
         [
@@ -61,6 +60,26 @@ def main_menu(lang: str, is_admin: bool) -> ReplyKeyboardMarkup:
     return ReplyKeyboardMarkup(keyboard=rows, resize_keyboard=True)
 
 
+def wallet_kb(lang: str) -> InlineKeyboardMarkup:
+    """Shortcuts under the balances screen."""
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text=t(lang, "m_topup"), callback_data="top:home", style="success"),
+                InlineKeyboardButton(text=t(lang, "m_withdraw"), callback_data="wd:open", style="danger"),
+            ],
+            [
+                InlineKeyboardButton(text=t(lang, "btn_to_bot"), callback_data="tr:in"),
+                InlineKeyboardButton(text=t(lang, "btn_to_site"), callback_data="tr:out"),
+            ],
+            [
+                InlineKeyboardButton(text=t(lang, "btn_history"), callback_data="acc:history"),
+                InlineKeyboardButton(text=t(lang, "btn_topups"), callback_data="acc:deps"),
+            ],
+        ]
+    )
+
+
 def cancel_kb(lang: str, data: str = "cancel") -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[[InlineKeyboardButton(text=t(lang, "btn_cancel"), callback_data=data)]]
@@ -80,7 +99,7 @@ def confirm_kb(lang: str, yes_data: str, no_data: str = "cancel") -> InlineKeybo
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
-                InlineKeyboardButton(text=t(lang, "btn_confirm"), callback_data=yes_data),
+                InlineKeyboardButton(text=t(lang, "btn_confirm"), callback_data=yes_data, style="success"),
                 InlineKeyboardButton(text=t(lang, "btn_cancel"), callback_data=no_data),
             ]
         ]
