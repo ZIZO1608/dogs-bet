@@ -1,5 +1,6 @@
 """The web panel over real HTTP, and the bot obeying what the panel saves."""
 
+import io
 import re
 
 import pytest_asyncio
@@ -9,11 +10,12 @@ from sqlalchemy import select, text
 
 from app.config import settings
 from app.db import create_tables, make_engine
-from app.models import User, Withdrawal
+from app.models import Deposit, User, Withdrawal
 from app.panel.server import build_panel, start_panel
 from app.services.limits import Limits, get_limits
 from app.services.settings_store import get_syp_rate
-from app.services.wallet import admin_adjust, get_balance
+from app.services.wallet import admin_adjust
+from app.services.withdrawals import create_withdrawal
 from tests.test_bot_flows import (  # noqa: F401
     ADMIN_ID, USER_ID, M, _admin_enable_shamcash, _balance, _onboard, cb, env, find, msg,
 )
@@ -194,3 +196,92 @@ async def test_old_database_gets_the_fee_column(tmp_path):
     async with engine.connect() as conn:
         assert (await conn.execute(select(Withdrawal.amount_cents, Withdrawal.fee_cents))).all() == [(500, 0)]
     await engine.dispose()
+
+
+# ── requests page ───────────────────────────────────────────────────────────
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 20
+
+
+async def _requests(env):
+    """One pending top-up (130,000 SYP = $10) and one pending $10 withdrawal with a $1 fee."""
+    fake, feed, sm = env
+    await _onboard(feed, fake)
+    async with sm() as s:
+        await admin_adjust(s, USER_ID, 1000, 1, "x")
+        s.add(Deposit(user_id=USER_ID, method_id=2, amount=130000, currency="SYP", txn_ref="TX-1", proof_file_id="P1"))
+        await s.commit()
+        await create_withdrawal(s, user_id=USER_ID, amount_cents=1000, fee_cents=100, method_code="x", destination="W-777")
+
+
+async def test_approve_requests_from_panel(panel, env):
+    fake, feed, sm = env
+    await _requests(env)
+    c = await panel("owner")
+    page = await (await c.get("/requests")).text()
+    assert "TX-1" in page and 'value="10"' in page and "W-777" in page and "$9.00" in page
+
+    r = await c.post("/requests/deposit/1/approve", data={"csrf": c.csrf, "amount": "9.50"})
+    assert "$9.50" in await r.text()
+    assert "approved" in fake.last_text(USER_ID) and "Web panel" in fake.last_text(ADMIN_ID)
+    assert await _balance(sm) == 950
+    # again from the panel, then from the old Telegram card: nothing is added
+    assert "تمت معالجته" in await (await c.post("/requests/deposit/1/approve", data={"csrf": c.csrf, "amount": "9.50"})).text()
+    await feed(cb(ADMIN_ID, "adm:dep:ok:1"))
+    assert await _balance(sm) == 950
+
+    url = "/requests/withdrawal/1/paid"
+    assert "أكّد أولاً" in await (await c.post(url, data={"csrf": c.csrf})).text()  # box not ticked
+    async with sm() as s:
+        assert (await s.get(Withdrawal, 1)).status == "pending"
+    await c.post(url, data={"csrf": c.csrf, "sent": "1"})
+    assert "$9.00" in fake.last_text(USER_ID)
+    await feed(cb(ADMIN_ID, "admin:wd:no:1"))  # too late to refund
+    assert await _balance(sm) == 950
+
+
+async def test_reject_requests_from_panel(panel, env):
+    fake, _, sm = env
+    await _requests(env)
+    c = await panel("owner")
+    await c.post("/requests/deposit/1/reject", data={"csrf": c.csrf})
+    assert "rejected" in fake.last_text(USER_ID) and await _balance(sm) == 0
+    for _ in range(2):
+        await c.post("/requests/withdrawal/1/reject", data={"csrf": c.csrf})
+    assert await _balance(sm) == 1000
+
+
+async def test_bad_amount_changes_nothing(panel, env):
+    await _requests(env)
+    c = await panel("owner")
+    for amount in ("", "0", "-5", "abc", "99999999999999"):
+        assert "المبلغ لازم" in await (await c.post("/requests/deposit/1/approve", data={"csrf": c.csrf, "amount": amount})).text()
+    async with env[2]() as s:
+        assert (await s.get(Deposit, 1)).status == "pending"
+    assert "ما في" not in await (await c.get("/requests")).text()
+
+
+async def test_cashier_cannot_decide_or_see_receipts(panel, env):
+    await _requests(env)
+    owner = await panel("owner")
+    await owner.post("/cashiers", data={"username": "ali", "password": "cashier-secret", "csrf": owner.csrf})
+    c = await panel("ali", "cashier-secret")
+    for path in ("/requests", "/requests/deposit/1/receipt"):
+        assert (await c.get(path)).status == 403
+    for path in ("/requests/deposit/1/approve", "/requests/withdrawal/1/paid"):
+        assert (await c.post(path, data={"csrf": c.csrf, "amount": "5", "sent": "1"})).status == 403
+    assert (await owner.post("/requests/deposit/1/approve", data={"amount": "5"})).status == 403  # no csrf
+
+
+async def test_receipts_are_shown_only_if_really_pictures(panel, env, monkeypatch):
+    await _requests(env)
+    c = await panel("owner")
+    for data, kind in ((PNG, "image/png"), (b"<svg><script>x</script></svg>", "application/octet-stream")):
+        async def download(self, file_id, _data=data):
+            return io.BytesIO(_data)
+
+        monkeypatch.setattr(Bot, "download", download)
+        r = await c.get("/requests/deposit/1/receipt")
+        assert r.content_type == kind and await r.read() == data
+        assert ("attachment" in r.headers.get("Content-Disposition", "")) == (kind != "image/png")
+    assert (await c.get("/requests/deposit/99/receipt")).status == 404

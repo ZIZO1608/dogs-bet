@@ -89,7 +89,7 @@ The panel runs inside the bot and uses the same database, so changes apply right
 1. Set `OWNER_PASSWORD` (10+ characters). Without it the panel stays off and the bot runs normally.
 2. In Coolify, point the panel's domain at this app, port `8000`, with `https://`. The old app built from the `panel`
    branch must be stopped first, because a domain can only point at one app.
-3. Log in as `owner`. Create cashiers in the panel; they only see prices, limits and the withdrawal fee.
+3. Log in as `owner`. Approve or reject top-ups and withdrawals under Requests. Create cashiers in the panel; they only see prices, limits and the withdrawal fee.
 
 Limits are in USD. A withdrawal fee of 10% on $100 means the user's wallet pays $100 and you send $90.
 

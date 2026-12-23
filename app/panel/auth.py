@@ -29,6 +29,7 @@ def _scrypt(password: str, salt: bytes) -> bytes:
 class Session:
     username: str
     is_owner: bool
+    flash: str | None = None  # one message for the next page
     csrf: str = field(default_factory=lambda: secrets.token_urlsafe(24))
     expires: float = field(default_factory=lambda: time.monotonic() + SESSION_SECONDS)
 

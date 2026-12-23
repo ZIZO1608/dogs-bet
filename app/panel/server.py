@@ -8,11 +8,9 @@ import logging
 import re
 from datetime import datetime, time
 from html import escape
-from pathlib import Path
 
 from aiogram import Bot
 from aiohttp import web
-from jinja2 import Environment, FileSystemLoader
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -21,7 +19,9 @@ from app.config import settings
 from app.models import LedgerEntry, PanelCashier, User
 from app.money import MAX_AMOUNT, fmt_usd, parse_usd_to_cents
 from app.notify import notify_admins
-from app.panel.auth import LoginGuard, Session, Sessions, check_password, hash_password
+from app.panel.auth import LoginGuard, Sessions, check_password, hash_password
+from app.panel.core import BOT, GUARD, OWNER_HASH, SESSIONS, SM, render, usd_input
+from app.panel.requests import routes as request_routes
 from app.services.jobs import local_now
 from app.services.limits import Limits, get_limits, save_limits
 from app.services.settings_store import get_syp_rate, set_syp_rate
@@ -34,21 +34,7 @@ MIN_PASSWORD = 10
 MAX_FEE = 50
 PAGE_SIZE = 50
 
-SM: web.AppKey[async_sessionmaker[AsyncSession]] = web.AppKey("sessionmaker", async_sessionmaker)
-BOT: web.AppKey[Bot] = web.AppKey("bot", Bot)
-SESSIONS: web.AppKey[Sessions] = web.AppKey("sessions", Sessions)
-GUARD: web.AppKey[LoginGuard] = web.AppKey("guard", LoginGuard)
-
-templates = Environment(loader=FileSystemLoader(Path(__file__).parent / "templates"), autoescape=True)
-templates.filters["usd"] = fmt_usd
 routes = web.RouteTableDef()
-
-
-def render(request: web.Request, name: str, status: int = 200, **context) -> web.Response:
-    html = templates.get_template(name).render(
-        me=request.get("me"), store=settings.store_name, path=request.path, saved="saved" in request.query, **context
-    )
-    return web.Response(text=html, content_type="text/html", status=status)
 
 
 def _ip(request: web.Request) -> str:
@@ -56,7 +42,7 @@ def _ip(request: web.Request) -> str:
     return request.headers.get("X-Forwarded-For", "").split(",")[-1].strip() or request.remote or "?"
 
 
-OWNER_ONLY = ("/users", "/cashiers")
+OWNER_ONLY = ("/requests", "/users", "/cashiers")
 
 
 @web.middleware
@@ -76,7 +62,7 @@ async def guard(request: web.Request, handler):
 async def _headers(request: web.Request, response: web.StreamResponse) -> None:
     response.headers.update(
         {
-            "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'",
+            "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; form-action 'self'; frame-ancestors 'none'",
             "X-Content-Type-Options": "nosniff",
             "Referrer-Policy": "no-referrer",
             "Cache-Control": "no-store",
@@ -164,10 +150,6 @@ async def dashboard(request: web.Request):
 # ── prices ──────────────────────────────────────────────────────────────────
 
 
-def _money(cents: int) -> str:
-    return f"{cents // 100}.{cents % 100:02d}" if cents % 100 else str(cents // 100)
-
-
 def _parse_prices(form) -> tuple[float, Limits] | str:
     """The cleaned values, or an error to show."""
     try:
@@ -200,10 +182,10 @@ async def prices_page(request: web.Request):
         limits, rate = await get_limits(session), await get_syp_rate(session)
     values = {
         "syp_rate": f"{rate:g}" if rate < 1e5 else f"{rate:.0f}",
-        "min_deposit": _money(limits.min_deposit),
-        "max_deposit": _money(limits.max_deposit),
-        "min_withdraw": _money(limits.min_withdraw),
-        "max_withdraw": _money(limits.max_withdraw),
+        "min_deposit": usd_input(limits.min_deposit),
+        "max_deposit": usd_input(limits.max_deposit),
+        "min_withdraw": usd_input(limits.min_withdraw),
+        "max_withdraw": usd_input(limits.max_withdraw),
         "withdraw_fee_percent": str(limits.withdraw_fee_percent),
     }
     return render(request, "prices.html", v=values, auto_rate=bool(settings.syp_rate_api_url))
@@ -328,8 +310,6 @@ async def delete_cashier(request: web.Request):
 
 # ── start ───────────────────────────────────────────────────────────────────
 
-OWNER_HASH: web.AppKey[str] = web.AppKey("owner_hash", str)
-
 
 def build_panel(bot: Bot, sessionmaker: async_sessionmaker[AsyncSession], owner_password: str) -> web.Application:
     app = web.Application(middlewares=[guard], client_max_size=64 * 1024)
@@ -338,6 +318,7 @@ def build_panel(bot: Bot, sessionmaker: async_sessionmaker[AsyncSession], owner_
     app[OWNER_HASH] = hash_password(owner_password)
     app.on_response_prepare.append(_headers)
     app.add_routes(routes)
+    app.add_routes(request_routes)
     return app
 
 
@@ -351,6 +332,3 @@ async def start_panel(bot: Bot, sessionmaker: async_sessionmaker[AsyncSession]) 
     await web.TCPSite(runner, "0.0.0.0", settings.panel_port).start()
     log.info("Web panel is on port %s", settings.panel_port)
     return runner
-
-
-__all__ = ["Session", "build_panel", "start_panel"]

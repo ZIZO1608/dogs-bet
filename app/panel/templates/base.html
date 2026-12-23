@@ -30,6 +30,11 @@ button.quiet { background: transparent; border: 1px solid var(--line); } button.
 .scroll { overflow-x: auto; } table { width: 100%; border-collapse: collapse; }
 th, td { padding: .6rem .5rem; text-align: start; border-bottom: 1px solid var(--line); white-space: nowrap; } th { color: var(--dim); font-weight: 600; }
 form.row { display: flex; gap: .5rem; margin-bottom: 1rem; } form.row input { margin: 0; } a { color: var(--link); }
+dl { display: grid; grid-template-columns: auto 1fr; gap: .25rem 1rem; margin: 0 0 1rem; } dt { color: var(--dim); } dd { margin: 0; overflow-wrap: anywhere; }
+code { direction: ltr; unicode-bidi: isolate; user-select: all; font-size: .95em; background: var(--bg); padding: .1rem .4rem; border-radius: 4px; }
+.receipt { display: block; max-width: 100%; max-height: 320px; border-radius: 8px; margin-bottom: 1rem; background: var(--bg); }
+.check { display: flex; align-items: center; gap: .5rem; min-height: 44px; } .check input { width: 22px; min-height: 22px; margin: 0; flex: none; }
+details { margin-top: .75rem; } summary { cursor: pointer; color: var(--bad); padding: .6rem 0; }
 @media (max-width: 600px) { .wide { display: none; } td { white-space: normal; } }
 </style>
 </head>
@@ -38,7 +43,7 @@ form.row { display: flex; gap: .5rem; margin-bottom: 1rem; } form.row input { ma
 <header><div class="bar">
   <strong>🐶 {{ store }}</strong>
   <nav>
-    {% for url, name in ([('/', 'الرئيسية'), ('/prices', 'الأسعار'), ('/users', 'المستخدمين'), ('/cashiers', 'الكاشير')] if me.is_owner else [('/prices', 'الأسعار')]) %}
+    {% for url, name in ([('/', 'الرئيسية'), ('/requests', 'الطلبات'), ('/prices', 'الأسعار'), ('/users', 'المستخدمين'), ('/cashiers', 'الكاشير')] if me.is_owner else [('/prices', 'الأسعار')]) %}
     <a href="{{ url }}"{% if path == url %} aria-current="page"{% endif %}>{{ name }}</a>
     {% endfor %}
     <form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ me.csrf }}"><button class="quiet">خروج</button></form>
@@ -47,6 +52,7 @@ form.row { display: flex; gap: .5rem; margin-bottom: 1rem; } form.row input { ma
 {% endif %}
 <main>
 {% if saved %}<p class="note ok" role="status">✅ تم الحفظ</p>{% endif %}
+{% if flash %}<p class="note" role="status">{{ flash }}</p>{% endif %}
 {% if error %}<p class="note bad" role="alert">⚠️ {{ error }}</p>{% endif %}
 {% block body %}{% endblock %}
 </main>

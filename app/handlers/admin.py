@@ -16,6 +16,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.cards import deposit_card, order_card, withdrawal_card
 from app.config import settings
+from app.decisions import (
+    after_deposit_approved,
+    after_deposit_rejected,
+    after_withdrawal_paid,
+    after_withdrawal_rejected,
+)
 from app.i18n import both, menu_texts, t
 from app.models import (
     Deposit,
@@ -31,11 +37,10 @@ from app.models import (
 )
 from app.money import fmt_syp, fmt_usd, parse_positive_int, parse_usd_to_cents
 from app.notify import notify_user, send_card
-from app.services import deposits, orders, referrals, withdrawals
+from app.services import deposits, orders, withdrawals
 from app.services.errors import AlreadyDecided, InsufficientBalance, StoreError
 from app.services.settings_store import get_syp_rate, set_syp_rate
 from app.services.wallet import admin_adjust, get_balance
-from app.middlewares import support_link
 from app.states import AdminFlow
 
 log = logging.getLogger(__name__)
@@ -174,33 +179,6 @@ async def pending_deposits(cb: CallbackQuery, session: AsyncSession, bot: Bot):
 
 
 
-async def _push_to_platform(session: AsyncSession, deposit: Deposit) -> str | None:
-    """Move the approved amount from the bot wallet to the site account (never both). See services/platform.py."""
-    from app.services.agent_api import agent_api
-    from app.services.platform import push_deposit_to_site
-
-    return await push_deposit_to_site(session, deposit, agent_api)
-
-
-async def _tell_user_deposit_approved(bot: Bot, session: AsyncSession, deposit: Deposit) -> None:
-    user = await session.get(User, deposit.user_id)
-    balance = await get_balance(session, deposit.user_id)
-    moved_to_site = await session.scalar(
-        select(LedgerEntry.id).where(LedgerEntry.kind == LedgerKind.TO_SITE, LedgerEntry.ref_id == deposit.id)
-    )
-    key = "deposit_approved_site" if moved_to_site else "deposit_approved"
-    await notify_user(
-        bot,
-        deposit.user_id,
-        t(user.lang, key, id=deposit.id, credited=fmt_usd(deposit.credited_cents), balance=fmt_usd(balance)),
-    )
-    reward = await referrals.pay_reward(session, deposit)
-    if reward:
-        inviter_id, cents = reward
-        inviter = await session.get(User, inviter_id)
-        await notify_user(bot, inviter_id, t(inviter.lang, "referral_reward", amount=fmt_usd(cents)))
-
-
 @router.callback_query(F.data.startswith("adm:dep:ok:"))
 async def approve_deposit(cb: CallbackQuery, session: AsyncSession, bot: Bot):
     deposit_id = int(cb.data.rsplit(":", 1)[1])
@@ -212,12 +190,11 @@ async def approve_deposit(cb: CallbackQuery, session: AsyncSession, bot: Bot):
         await _stamp(cb.message, "ℹ️ Already processed")
         return
     await cb.answer("Approved ✅")
-    note = await _push_to_platform(session, deposit)
+    note = await after_deposit_approved(bot, session, deposit)
     stamp = f"✅ Approved {fmt_usd(deposit.credited_cents)} by {_admin_name(cb)}"
     if note:
         stamp += f" · {escape(note)}"
     await _stamp(cb.message, stamp)
-    await _tell_user_deposit_approved(bot, session, deposit)
 
 
 @router.callback_query(F.data.startswith("adm:dep:custom:"))
@@ -245,13 +222,12 @@ async def approve_custom_amount(message: Message, session: AsyncSession, state: 
     except AlreadyDecided:
         await message.answer("ℹ️ That top-up was already processed.")
         return
-    note = await _push_to_platform(session, deposit)
+    note = await after_deposit_approved(bot, session, deposit)
     await message.answer(f"✅ Top-up #{deposit.id} approved: {fmt_usd(cents)}" + (f" · {escape(note)}" if note else ""))
     try:
         await bot.edit_message_reply_markup(chat_id=data["card_chat"], message_id=data["card_msg"], reply_markup=None)
     except Exception:
         pass
-    await _tell_user_deposit_approved(bot, session, deposit)
 
 
 @router.callback_query(F.data.startswith("adm:dep:no:"))
@@ -265,8 +241,7 @@ async def reject_deposit(cb: CallbackQuery, session: AsyncSession, bot: Bot):
         return
     await cb.answer("Rejected")
     await _stamp(cb.message, f"❌ Rejected by {_admin_name(cb)}")
-    user = await session.get(User, deposit.user_id)
-    await notify_user(bot, deposit.user_id, t(user.lang, "deposit_rejected", id=deposit.id, support=support_link()))
+    await after_deposit_rejected(bot, session, deposit)
 
 
 # ───────────────────────── orders ─────────────────────────
@@ -884,11 +859,11 @@ async def approve_withdrawal(cb: CallbackQuery, session: AsyncSession, bot: Bot)
         wd = await withdrawals.approve_withdrawal(session, int(cb.data.rsplit(":", 1)[1]), cb.from_user.id)
     except AlreadyDecided:
         await cb.answer("Already processed", show_alert=True)
+        await _stamp(cb.message, "ℹ️ Already processed")
         return
     await cb.answer("✅")
     await _stamp(cb.message, f"✅ Paid out by {_admin_name(cb)}")
-    user = await session.get(User, wd.user_id)
-    await notify_user(bot, wd.user_id, t(user.lang, "withdraw_approved", id=wd.id, amount=fmt_usd(wd.amount_cents - wd.fee_cents)))
+    await after_withdrawal_paid(bot, session, wd)
 
 
 @router.callback_query(F.data.startswith("admin:wd:no:"))
@@ -897,8 +872,8 @@ async def reject_withdrawal(cb: CallbackQuery, session: AsyncSession, bot: Bot):
         wd = await withdrawals.reject_withdrawal(session, int(cb.data.rsplit(":", 1)[1]), cb.from_user.id)
     except AlreadyDecided:
         await cb.answer("Already processed", show_alert=True)
+        await _stamp(cb.message, "ℹ️ Already processed")
         return
     await cb.answer("❌")
     await _stamp(cb.message, f"❌ Rejected + refunded by {_admin_name(cb)}")
-    user = await session.get(User, wd.user_id)
-    await notify_user(bot, wd.user_id, t(user.lang, "withdraw_rejected", id=wd.id, note=""))
+    await after_withdrawal_rejected(bot, session, wd)
