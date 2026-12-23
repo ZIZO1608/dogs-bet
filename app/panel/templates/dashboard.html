@@ -3,7 +3,7 @@
 {% macro tile(label, value) %}<div class="card"><div class="dim">{{ label }}</div><div class="num" dir="ltr" style="text-align:right">{{ value }}</div></div>{% endmacro %}
 {% block body %}
 {% if pending_deps or pending_wds %}
-<p class="note" style="border-color:var(--brand)">⏳ بانتظارك: {{ pending_deps }} طلب شحن و {{ pending_wds }} طلب سحب. وافق عليها من <b dir="ltr">/admin</b> بالبوت.</p>
+<p class="note" style="border-color:var(--brand)">⏳ بانتظارك: {{ pending_deps }} طلب شحن و {{ pending_wds }} طلب سحب. <a href="/requests">افتح الطلبات</a></p>
 {% endif %}
 <h1>اليوم</h1>
 <div class="grid">

@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}الطلبات{% endblock %}
+{% macro csrf() %}<input type="hidden" name="csrf" value="{{ me.csrf }}">{% endmacro %}
+{% macro who(u) %}<bdi>{{ u.full_name or '—' }}</bdi>{% if u.username %} <bdi class="dim">@{{ u.username }}</bdi>{% endif %} · <a href="/users?q={{ u.id }}"><bdi>{{ u.id }}</bdi></a>{% endmacro %}
+{% macro reject(url, text) %}<details><summary>رفض</summary><form method="post" action="{{ url }}">{{ csrf() }}<p>{{ text }}</p><button class="danger">تأكيد الرفض</button></form></details>{% endmacro %}
+{% block body %}
+<h1>طلبات الشحن ({{ deps|length }})</h1>
+{% for d in deps %}
+<article class="card">
+  <h2>شحن #{{ d.id }} · <bdi>{{ '{:,}'.format(d.amount) }} {{ d.currency }}</bdi></h2>
+  <dl>
+    <dt>المستخدم</dt><dd>{{ who(d.user) }}</dd>
+    <dt>الطريقة</dt><dd>{{ d.method.name_ar }}</dd>
+    <dt>رقم العملية</dt><dd><code>{{ d.txn_ref }}</code></dd>
+    <dt>الوقت</dt><dd><bdi>{{ d.created_at|local }}</bdi></dd>
+  </dl>
+  {% if d.proof_file_id %}<a href="/requests/deposit/{{ d.id }}/receipt" target="_blank" rel="noopener"><img class="receipt" src="/requests/deposit/{{ d.id }}/receipt" loading="lazy" alt="إيصال الشحن #{{ d.id }}، اضغط لفتحه"></a>
+  {% else %}<p class="bad">⚠️ بدون صورة إيصال</p>{% endif %}
+  <form method="post" action="/requests/deposit/{{ d.id }}/approve">{{ csrf() }}
+    <label>المبلغ اللي بينضاف (بالدولار)<input name="amount" value="{{ credit[d.id] }}" inputmode="decimal" dir="ltr" required>
+      {% if d.currency == 'SYP' %}<span class="dim">محسوب على سعر {{ '{:,.0f}'.format(rate) }} ل.س</span>{% endif %}</label>
+    <button>✅ وصل المبلغ، موافقة</button>
+  </form>
+  {{ reject('/requests/deposit/' ~ d.id ~ '/reject', 'ما بينضاف شي لرصيد المستخدم، وبيوصله إشعار بالرفض.') }}
+</article>
+{% else %}<p class="card dim">ما في طلبات شحن بانتظارك 👌</p>{% endfor %}
+
+<h1>طلبات السحب ({{ wds|length }})</h1>
+{% for w in wds %}
+<article class="card">
+  <h2>سحب #{{ w.id }} · حوّل <bdi>{{ (w.amount_cents - w.fee_cents)|usd }}</bdi></h2>
+  <dl>
+    <dt>المستخدم</dt><dd>{{ who(w.user) }}</dd>
+    <dt>الطريقة</dt><dd><bdi>{{ w.method_code }}</bdi></dd>
+    <dt>إلى</dt><dd><code>{{ w.destination }}</code></dd>
+    <dt>محجوز من رصيده</dt><dd><bdi>{{ w.amount_cents|usd }}</bdi> (الرسوم <bdi>{{ w.fee_cents|usd }}</bdi>)</dd>
+    <dt>الوقت</dt><dd><bdi>{{ w.created_at|local }}</bdi></dd>
+  </dl>
+  <form method="post" action="/requests/withdrawal/{{ w.id }}/paid">{{ csrf() }}
+    <label class="check"><input type="checkbox" name="sent" value="1" required> حوّلت <bdi>{{ (w.amount_cents - w.fee_cents)|usd }}</bdi> لهذا العنوان</label>
+    <button>✅ تم الدفع</button>
+  </form>
+  {{ reject('/requests/withdrawal/' ~ w.id ~ '/reject', 'بيرجع ' ~ (w.amount_cents|usd) ~ ' كامل لرصيد المستخدم.') }}
+</article>
+{% else %}<p class="card dim">ما في طلبات سحب بانتظارك 👌</p>{% endfor %}
+{% endblock %}
