@@ -40,6 +40,10 @@ class Settings(BaseSettings):
     # Backups hold site passwords and all user data, so they only leave the server if you turn this on.
     backup_to_telegram: bool = False
 
+    # Web panel (login name: owner). Off until a password of 10+ characters is set.
+    owner_password: str = ""
+    panel_port: int = 8000
+
     # Points / display currency name shown to users (like NPS in Wolf)
     points_name: str = "USD"
     points_rate: float = 1.0  # how many points = 1 USD (for display)

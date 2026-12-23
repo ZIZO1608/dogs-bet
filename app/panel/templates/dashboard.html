@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}الرئيسية{% endblock %}
+{% macro tile(label, value) %}<div class="card"><div class="dim">{{ label }}</div><div class="num" dir="ltr" style="text-align:right">{{ value }}</div></div>{% endmacro %}
+{% block body %}
+{% if pending_deps or pending_wds %}
+<p class="note" style="border-color:var(--brand)">⏳ بانتظارك: {{ pending_deps }} طلب شحن و {{ pending_wds }} طلب سحب. وافق عليها من <b dir="ltr">/admin</b> بالبوت.</p>
+{% endif %}
+<h1>اليوم</h1>
+<div class="grid">
+  {{ tile('شحن (' ~ today.deposits ~ ')', today.deposit_cents|usd) }}
+  {{ tile('سحب مدفوع (' ~ today.withdrawals ~ ')', today.withdraw_cents|usd) }}
+  {{ tile('رسوم السحب', today.fee_cents|usd) }}
+  {{ tile('مستخدمين جدد', today.new_users) }}
+</div>
+<h1>الإجمالي</h1>
+<div class="grid">
+  {{ tile('كل المستخدمين', users) }}
+  {{ tile('أرصدة المستخدمين بالبوت', wallets|usd) }}
+  {{ tile('سعر الدولار (ل.س)', '{:,.0f}'.format(rate)) }}
+</div>
+{% endblock %}

@@ -10,15 +10,16 @@ from pathlib import Path
 
 from aiogram import Bot
 from aiogram.types import FSInputFile
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.engine import URL
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from app.config import settings
-from app.models import Deposit, SiteTransfer, Status, User, Withdrawal, utcnow
+from app.models import Deposit, SiteTransfer, Status, Withdrawal, utcnow
 from app.money import fmt_usd
 from app.notify import notify_admins
 from app.services.settings_store import get_setting, set_setting
+from app.services.stats import day_stats, pending_counts
 
 log = logging.getLogger(__name__)
 
@@ -59,32 +60,15 @@ def make_backup(url: URL) -> Path | None:
 
 
 async def report_text(session: AsyncSession, day_start: datetime) -> str:
-    """Numbers for the 24 hours from `day_start` (the owner's local midnight)."""
-    start = day_start.astimezone(timezone.utc)
-    end = start + timedelta(days=1)
-
-    async def scalar(stmt) -> int:
-        return int(await session.scalar(stmt) or 0)
-
-    def decided(model, status):
-        return (model.status == status, model.decided_at >= start, model.decided_at < end)
-
-    users = await scalar(select(func.count(User.id)).where(User.created_at >= start, User.created_at < end))
-    dep = decided(Deposit, Status.APPROVED)
-    dep_n = await scalar(select(func.count(Deposit.id)).where(*dep))
-    dep_sum = await scalar(select(func.sum(Deposit.credited_cents)).where(*dep))
-    wd = decided(Withdrawal, Status.COMPLETED)
-    wd_n = await scalar(select(func.count(Withdrawal.id)).where(*wd))
-    wd_sum = await scalar(select(func.sum(Withdrawal.amount_cents)).where(*wd))
-    waiting = await scalar(select(func.count(Deposit.id)).where(Deposit.status == Status.PENDING))
-    waiting += await scalar(select(func.count(Withdrawal.id)).where(Withdrawal.status == Status.PENDING))
+    day = await day_stats(session, day_start)
     return (
         f"🗓 <b>Daily report · {day_start:%Y-%m-%d}</b>\n\n"
-        f"👥 New users: <b>{users}</b>\n"
-        f"💰 Top-ups: <b>{fmt_usd(dep_sum)}</b> ({dep_n})\n"
-        f"💸 Withdrawals: <b>{fmt_usd(wd_sum)}</b> ({wd_n})\n"
-        f"📈 Difference: <b>{fmt_usd(dep_sum - wd_sum)}</b>\n\n"
-        f"⏳ Waiting now: {waiting}"
+        f"👥 New users: <b>{day.new_users}</b>\n"
+        f"💰 Top-ups: <b>{fmt_usd(day.deposit_cents)}</b> ({day.deposits})\n"
+        f"💸 Withdrawals: <b>{fmt_usd(day.withdraw_cents)}</b> ({day.withdrawals})\n"
+        f"🧾 Withdrawal fees kept: {fmt_usd(day.fee_cents)}\n"
+        f"📈 Difference: <b>{fmt_usd(day.deposit_cents - day.withdraw_cents)}</b>\n\n"
+        f"⏳ Waiting now: {sum(await pending_counts(session))}"
     )
 
 

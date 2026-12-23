@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}{% endblock %} · {{ store }}</title>
+<style>
+:root { color-scheme: dark; --bg:#0f0f1a; --card:#1a1a2e; --line:#33334d; --text:#f4f4f8; --dim:#a9a9c0; --brand:#7c3aed; --link:#b9a3fb; --ok:#4ade80; --bad:#f87171; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.6 system-ui, "Segoe UI", Tahoma, sans-serif; }
+header { background: var(--card); border-bottom: 1px solid var(--line); }
+.bar { max-width: 960px; margin: 0 auto; padding: .6rem 1rem; display: flex; flex-wrap: wrap; align-items: center; gap: .25rem 1rem; }
+.bar strong { margin-inline-end: auto; }
+nav { display: flex; flex-wrap: wrap; gap: .25rem; align-items: center; }
+nav a { color: var(--link); text-decoration: none; padding: .5rem .75rem; border-radius: 8px; }
+nav a[aria-current] { background: var(--brand); color: #fff; }
+main { max-width: 960px; margin: 0 auto; padding: 1.25rem 1rem 3rem; }
+h1 { font-size: 1.4rem; margin: 0 0 1rem; } h2 { font-size: 1.1rem; margin: 0 0 .75rem; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 1rem; margin-bottom: 1rem; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: .75rem; margin-bottom: 1.5rem; }
+.grid .card { margin: 0; } .num { font-size: 1.5rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.dim { color: var(--dim); font-size: .9rem; }
+label { display: block; margin-bottom: 1rem; } label .dim { display: block; }
+input { width: 100%; min-height: 44px; margin-top: .25rem; padding: .5rem .75rem; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; }
+button { min-height: 44px; padding: .5rem 1.25rem; font: inherit; color: #fff; background: var(--brand); border: 0; border-radius: 8px; cursor: pointer; }
+button.quiet { background: transparent; border: 1px solid var(--line); } button.danger { background: #b91c1c; }
+:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+.pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 0 1rem; }
+.note { padding: .75rem 1rem; border-radius: 8px; border: 1px solid; margin-bottom: 1rem; } .ok { color: var(--ok); } .bad { color: var(--bad); }
+.scroll { overflow-x: auto; } table { width: 100%; border-collapse: collapse; }
+th, td { padding: .6rem .5rem; text-align: start; border-bottom: 1px solid var(--line); white-space: nowrap; } th { color: var(--dim); font-weight: 600; }
+form.row { display: flex; gap: .5rem; margin-bottom: 1rem; } form.row input { margin: 0; } a { color: var(--link); }
+@media (max-width: 600px) { .wide { display: none; } td { white-space: normal; } }
+</style>
+</head>
+<body>
+{% if me %}
+<header><div class="bar">
+  <strong>🐶 {{ store }}</strong>
+  <nav>
+    {% for url, name in ([('/', 'الرئيسية'), ('/prices', 'الأسعار'), ('/users', 'المستخدمين'), ('/cashiers', 'الكاشير')] if me.is_owner else [('/prices', 'الأسعار')]) %}
+    <a href="{{ url }}"{% if path == url %} aria-current="page"{% endif %}>{{ name }}</a>
+    {% endfor %}
+    <form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ me.csrf }}"><button class="quiet">خروج</button></form>
+  </nav>
+</div></header>
+{% endif %}
+<main>
+{% if saved %}<p class="note ok" role="status">✅ تم الحفظ</p>{% endif %}
+{% if error %}<p class="note bad" role="alert">⚠️ {{ error }}</p>{% endif %}
+{% block body %}{% endblock %}
+</main>
+</body>
+</html>

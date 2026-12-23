@@ -15,6 +15,7 @@ from app.db import create_tables, make_engine, make_sessionmaker
 from app.handlers import build_router
 from app.i18n import t
 from app.middlewares import DbSessionMiddleware, UserMiddleware
+from app.panel import start_panel
 from app.seed import seed_if_empty
 from app.services.jobs import daily_loop, reminder_loop
 from app.services.settings_store import set_syp_rate
@@ -113,12 +114,19 @@ async def main() -> None:
         jobs.append(asyncio.create_task(reminder_loop(bot, sessionmaker)))
     if settings.syp_rate_api_url:
         jobs.append(asyncio.create_task(refresh_syp_rate(sessionmaker)))
+    try:
+        panel = await start_panel(bot, sessionmaker)
+    except OSError:  # port already in use: the bot matters more than the panel
+        log.exception("Web panel could not start")
+        panel = None
     log.info("%s is running", settings.store_name)
     try:
         await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
     finally:
         for job in jobs:
             job.cancel()
+        if panel:
+            await panel.cleanup()
         await bot.session.close()
         await engine.dispose()
 

@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}المستخدمين{% endblock %}
+{% block body %}
+<h1>المستخدمين</h1>
+<form class="row"><input name="q" value="{{ q }}" placeholder="اسم، @username أو ID" aria-label="بحث"><button>بحث</button></form>
+<div class="card scroll"><table>
+  <tr><th>المستخدم</th><th class="wide">ID</th><th>الرصيد</th><th class="wide">التسجيل</th><th>الحالة</th><th></th></tr>
+  {% for u, balance in rows %}
+  <tr>
+    <td><bdi>{{ u.full_name or '—' }}</bdi>{% if u.username %}<br><bdi class="dim">@{{ u.username }}</bdi>{% endif %}</td>
+    <td class="wide">{{ u.id }}</td><td><bdi>{{ balance|usd }}</bdi></td><td class="wide">{{ u.created_at.strftime('%Y-%m-%d') }}</td>
+    <td>{% if u.is_banned %}<span class="bad">محظور</span>{% else %}<span class="ok">فعّال</span>{% endif %}</td>
+    <td>{% if u.id not in admin_ids %}<form method="post" action="/users/{{ u.id }}/ban">
+      <input type="hidden" name="csrf" value="{{ me.csrf }}"><input type="hidden" name="banned" value="{{ 0 if u.is_banned else 1 }}">
+      <button class="{{ 'quiet' if u.is_banned else 'danger' }}">{{ 'فك الحظر' if u.is_banned else 'حظر' }}</button></form>{% endif %}</td>
+  </tr>
+  {% else %}<tr><td colspan="6">ما في نتائج.</td></tr>{% endfor %}
+</table></div>
+{% if page > 1 %}<a href="?q={{ q|urlencode }}&page={{ page - 1 }}">السابق</a>{% endif %}
+{% if more %}<a href="?q={{ q|urlencode }}&page={{ page + 1 }}">التالي</a>{% endif %}
+{% endblock %}

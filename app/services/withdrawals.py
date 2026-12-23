@@ -11,14 +11,20 @@ from app.services.wallet import get_balance, lock_user
 
 
 async def create_withdrawal(
-    session: AsyncSession, *, user_id: int, amount_cents: int, method_code: str, destination: str
+    session: AsyncSession, *, user_id: int, amount_cents: int, method_code: str, destination: str, fee_cents: int = 0
 ) -> Withdrawal:
     await lock_user(session, user_id)
     balance = await get_balance(session, user_id)
     if balance < amount_cents:
         await session.rollback()
         raise InsufficientBalance(balance, amount_cents)
-    wd = Withdrawal(user_id=user_id, amount_cents=amount_cents, method_code=method_code, destination=destination)
+    wd = Withdrawal(
+        user_id=user_id,
+        amount_cents=amount_cents,
+        fee_cents=fee_cents,
+        method_code=method_code,
+        destination=destination,
+    )
     session.add(wd)
     await session.flush()
     session.add(
